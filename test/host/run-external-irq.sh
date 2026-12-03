@@ -2,6 +2,7 @@
 set -eu
 a9n_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 test_dir=$(mktemp -d)
+trap 'rm -r "$test_dir"' EXIT HUP INT TERM
 compiler=${CXX:-clang++}
 case $(uname -s) in
     Darwin) strip_flag=-Wl,-dead_strip ;;
@@ -21,8 +22,12 @@ for smp in 0 1; do
         -I "$a9n_dir/src/hal/include" -I "$a9n_dir/src/kernel/include" \
         -I "$a9n_dir/src/liba9n/include" \
         "$a9n_dir/test/host/external-irq.cpp" \
+        "$a9n_dir/src/kernel/interrupt/irq_notification_handlers.cpp" \
+        "$a9n_dir/src/kernel/capability/interrupt_port.cpp" \
+        "$a9n_dir/src/kernel/capability/interrupt_region.cpp" \
+        "$a9n_dir/src/kernel/capability/capability_node.cpp" \
+        "$a9n_dir/src/kernel/capability/capability_node_reclamation.cpp" \
         "$a9n_dir/src/kernel/interrupt/interrupt_manager.cpp" \
         "$strip_flag" -o "$test_dir/external-irq-$smp"
     "$test_dir/external-irq-$smp"
 done
-printf 'Host test binaries: %s\n' "$test_dir"

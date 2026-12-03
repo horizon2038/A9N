@@ -25,11 +25,22 @@ namespace a9n::hal
     hal_result register_interrupt_dispatcher(a9n::kernel::interrupt_dispatcher dispatcher);
     hal_result register_fault_dispatcher(a9n::kernel::fault_dispatcher dispatcher);
 
-    // enable/disable irq
-    hal_result enable_interrupt(a9n::word irq_number);
-    hal_result disable_interrupt(a9n::word irq_number);
-    hal_result enable_interrupt_all(void);
-    hal_result disable_interrupt_all(void);
+    using kernel::irq_scope;
+    using kernel::irq_trigger;
+    using kernel::irq_polarity;
+
+    liba9n::result<irq_scope, hal_error> get_interrupt_scope(a9n::word irq_number);
+    // IRQ Port operations run under giant_lock. Native entry completes its
+    // required receive-side work under the same lock before dispatching.
+    hal_result bind_interrupt(a9n::word irq_number, a9n::word target_cpu,
+                              irq_trigger trigger, irq_polarity polarity);
+    // true masks the input; false unmasks it. Success means applied, not queued.
+    // Device-side MSI masking remains the user driver's responsibility.
+    hal_result mask_interrupt(a9n::word irq_number, a9n::word target_cpu, bool masked);
+    hal_result unbind_interrupt(a9n::word irq_number, a9n::word target_cpu);
+
+    // Current CPU's interrupt enable state; independent of IRQ Port ownership.
+    hal_result mask_interrupt_all(bool masked);
 
     // notify
     hal_result ack_interrupt(void);
@@ -38,6 +49,7 @@ namespace a9n::hal
     {
         RESCHEDULE,
         INVALIDATE_TLB,
+        REMOTE_CALL,
     };
 
     hal_result send_ipi(ipi_type type, a9n::word core_number);

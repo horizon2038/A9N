@@ -79,7 +79,7 @@ Address Spaceに対する操作は，Address Space SlotのRightsを検査しな�
 
 Mapping FlagはFrame LeafのMemory Typeを選択する．例としてRW + Bufferedは`0x13`，RW + Uncachedは`0x23`である．Frame Mappingではbit 3，bit 8以降，Mapping Flag 3..15を`INVALID_ARGUMENT`として拒否する．中間Page TableのMappingでは従来通りRightsだけを指定する．
 
-Rust User APIは公開済み`a9n_abi 0.8.0`の`Attribute::NORMAL`，`Attribute::BUFFERED`，`Attribute::UNCACHED`を使用する．Rightsは`Attribute::ALL`等で指定し，例として`Attribute::ALL | Attribute::BUFFERED`は`0x17`になる．独立したRust Mapping Typeや追加Fieldは不要である．
+本Revisionに対応するRust User APIは`a9n_abi 0.9.0`であり，Mappingには従来と同じ`Attribute::NORMAL`，`Attribute::BUFFERED`，`Attribute::UNCACHED`を使用する．Rightsは`Attribute::ALL`等で指定し，例として`Attribute::ALL | Attribute::BUFFERED`は`0x17`になる．独立したRust Mapping Typeや追加Fieldは不要である．
 
 カーネルは同一Physical Regionに対する異なるAttributeのAliasを追跡・拒否しない．UserはAliasのMemory Type整合性，必要なDevice Barrier，Mappingを変更する前のUnmapとCache処理に責任を持つ．FrameのDevice FlagはCapability Allocationの分類であり，Mapping Flagを上書きしない．
 

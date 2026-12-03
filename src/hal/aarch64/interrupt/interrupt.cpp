@@ -1,4 +1,7 @@
 #include <hal/interface/interrupt.hpp>
+#include <hal/interrupt/interrupt_binding.hpp>
+#include <kernel/process/lock.hpp>
+#include <kernel/process/remote_call.hpp>
 
 #include <hal/aarch64/arch/arch_context.hpp>
 #include <hal/aarch64/arch/cpu.hpp>
@@ -111,13 +114,22 @@ namespace a9n::hal::aarch64
                 return;
             }
 
-            if (interrupt_dispatcher)
+            if (irq == IPI_REMOTE_CALL_ID)
             {
-                interrupt_dispatcher(irq);
-            }
-            else
-            {
+                kernel::service_remote_call();
                 end_active_irq();
+                return;
+            }
+
+            kernel::lock_guard guard(kernel::giant_lock);
+            const auto cpu = current_irq_slot();
+            auto *binding = detail::receive_binding(cpu, irq);
+            const auto masked = platform::disable_irq(irq);
+            const bool notify = binding && masked && binding->state != detail::binding_state::CLOSING;
+            end_active_irq();
+            if (notify && interrupt_dispatcher)
+            {
+                interrupt_dispatcher(binding->irq, cpu);
             }
         }
 
@@ -281,25 +293,16 @@ namespace a9n::hal
         return {};
     }
 
-    hal_result enable_interrupt(a9n::word irq_number)
+    hal_result mask_interrupt_all(bool masked)
     {
-        return aarch64::platform::enable_irq(irq_number);
-    }
-
-    hal_result disable_interrupt(a9n::word irq_number)
-    {
-        return aarch64::platform::disable_irq(irq_number);
-    }
-
-    hal_result enable_interrupt_all()
-    {
-        asm volatile("msr daifclr, #2" ::: "memory");
-        return {};
-    }
-
-    hal_result disable_interrupt_all()
-    {
-        asm volatile("msr daifset, #2" ::: "memory");
+        if (masked)
+        {
+            asm volatile("msr daifset, #2" ::: "memory");
+        }
+        else
+        {
+            asm volatile("msr daifclr, #2" ::: "memory");
+        }
         return {};
     }
 
@@ -316,8 +319,8 @@ namespace a9n::hal
 
     hal_result send_ipi(ipi_type type, a9n::word core_number)
     {
-        const auto sgi
-            = type == ipi_type::RESCHEDULE ? aarch64::IPI_RESCHEDULE_ID : aarch64::IPI_INVALIDATE_TLB_ID;
+        const auto sgi = static_cast<a9n::word>(type);
+        static_assert(static_cast<a9n::word>(ipi_type::REMOTE_CALL) == aarch64::IPI_REMOTE_CALL_ID);
         return aarch64::platform::send_sgi(sgi, core_number);
     }
 }

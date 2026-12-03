@@ -161,7 +161,7 @@ Kernelは，Init Image内の予約領域へ`init_info`を書き込む．`init_in
   [`generic_list_count`], [Word 421], [1 Word], [Word 405], [1 Word],
 )
 
-Version FieldはKernel Versionを，`kernel_pre_release`と`kernel_build_meta_data`はVersion文字列を保持する．`architecture_name`と`platform_name`は32 ByteのNUL終端文字列であり，終端以降をZeroで埋める．これらの値はBuild時に選択した`ARCH`と`PLATFORM`からKernelへ埋め込む．`core_count`はBSPを含むBoot時の利用可能Logical Core数であり，HALの`core_count()`と同じ値である．`arch_info`は`boot_info.arch_info`のCopyである．`ipc_buffer`は`init_ipc_buffer_address`と同じUser Virtual Addressを保持する．`generic_list`はMemory Mapから生成したDescriptorであり，`generic_list_count`は有効なElement数を表す．
+Version FieldはKernel Versionを，`kernel_pre_release`と`kernel_build_meta_data`はVersion文字列を保持する．Kernel VersionはCMakeが定義する文字列から取得し，`init.hpp`に別の数値Versionを定義しない．`architecture_name`と`platform_name`は32 ByteのNUL終端文字列であり，終端以降をZeroで埋める．これらの値はBuild時に選択した`ARCH`と`PLATFORM`からKernelへ埋め込む．`core_count`はBSPを含むBoot時の利用可能Logical Core数であり，HALの`core_count()`と同じ値である．`arch_info`はHAL初期化後の`boot_info.arch_info`のCopyである．PC99ではHALが`[16]`へCPU数，`[17 + cpu]`へPhysical APIC IDを補い，User Platform DriverがMSIの宛先を解決できる．`ipc_buffer`は`init_ipc_buffer_address`と同じUser Virtual Addressを保持する．`generic_list`はMemory Mapから生成したDescriptorであり，`generic_list_count`は有効なElement数を表す．
 
 #reference_table(
   (1.4fr, 1.3fr, 2.3fr),

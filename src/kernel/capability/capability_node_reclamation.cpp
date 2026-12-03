@@ -49,11 +49,15 @@ namespace a9n::kernel
             }
         }
 
-        if (!slot.component->revoke(slot))
+        auto convert_error = [](capability_error error)
         {
+            if (error == capability_error::TRY_AGAIN)
+            {
+                return kernel_error::TRY_AGAIN;
+            }
             return kernel_error::UNEXPECTED;
-        }
-        return {};
+        };
+        return slot.component->revoke(slot).transform_error(convert_error);
     }
 
     kernel_result capability_node::remove_slot(capability_slot &slot)
@@ -94,7 +98,7 @@ namespace a9n::kernel
             auto revoke_result = revoke_slot(slot);
             if (!revoke_result)
             {
-                return kernel_error::UNEXPECTED;
+                return revoke_result;
             }
         }
 

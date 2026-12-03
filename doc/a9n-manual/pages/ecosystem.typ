@@ -1,4 +1,4 @@
-#import "/components/reference.typ" : term, notice
+#import "/components/reference.typ" : term, notice, reference_table
 #import "@preview/cetz:0.5.2"
 
 = Ecosystem
@@ -8,6 +8,18 @@
 #term[A9N Ecosystem]は，A9N Kernelを用いるSystemのBuild，Boot，User-level Runtime，Kernel Call Adapter，共有型を構成するSoftware群である．#term[SPENCER]，#term[Nun]，#term[A9NLoader-rs]，#term[`a9n_abi`]，#term[`a9n_types`]は，異なる実行段階と抽象度を担当する．各Componentの境界を保つことで，Boot処理，ABI，Runtime，Application Policyを個別に更新できる．
 
 SPENCER，Nun，A9NLoader-rs，`a9n_abi`，`a9n_types`の役割はアーキテクチャに依存しない観点から説明する．Kernel Call Register，Entry Stub，UEFI Imageの配置を含むx86_64固有の構成は「x86_64 ABI」に記載する．
+
+== v0.4.0 API Compatibility
+
+#reference_table(
+  (1.4fr, 0.7fr, 3fr),
+  ([Component], [Version], [本Revisionとの対応]),
+  [A9N Kernel], [`0.4.0`], [IRQ Affinity，独立したTrigger／Polarity指定，GET_INFO，TRY_AGAIN．Version Stageは`smp`．],
+  [`a9n-types`], [`0.5.0`], [`IrqTrigger`，`IrqPolarity`，`InterruptInfo`，`CapabilityError::TryAgain = 7`．],
+  [`a9n_abi`], [`0.9.0`], [x86_64／AArch64の6引数MAKE_PORTと4 WordのGET_INFO．`a9n-types 0.5.0`へ依存する．],
+)
+
+これらは対応するSource Versionであり，Registryでの公開状態を保証する表ではない．旧Wrapperをそのまま新Kernelへ接続してはならない．`make_port`にはIRQ番号，CPU，Trigger，Polarity，Destination Node，Destination Indexを渡す．旧`get_irq_number`は`get_info`へ変更し，返却される`InterruptInfo`の`input`，`cpu`，`trigger`，`polarity`を使用する．後二つは実効値ではなく作成時の要求値であり，Keepもそのまま返る．型の追加とCall Layoutの変更に合わせ，それぞれMinor Versionを上げている．
 
 == Component Relationship
 

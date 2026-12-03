@@ -18,7 +18,7 @@
     title: "A9N Microkernel Manual",
     version: read("version.txt"),
     author: "Rekka 'horizon' IGUMI",
-    date: datetime(year: 2026, month: 9, day: 15),
+    date: datetime(year: 2026, month: 12, day: 3),
     keywords: (
       "A9N",
       "microkernel",

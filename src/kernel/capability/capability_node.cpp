@@ -12,6 +12,15 @@ namespace a9n::kernel
 {
     namespace
     {
+        capability_error convert_reclamation_error(kernel_error error)
+        {
+            if (error == kernel_error::TRY_AGAIN)
+            {
+                return capability_error::TRY_AGAIN;
+            }
+            return convert_kernel_to_capability_error(error);
+        }
+
         struct node_reclamation_scope;
         node_reclamation_scope *active_node_reclamations { nullptr };
 
@@ -223,7 +232,7 @@ namespace a9n::kernel
         {
             return capability_error::PERMISSION_DENIED;
         }
-        return revoke_slot(*target_slot).transform_error(convert_kernel_to_capability_error);
+        return revoke_slot(*target_slot).transform_error(convert_reclamation_error);
     }
 
     capability_result capability_node::operation_remove(process &owner, capability_slot &self)
@@ -241,7 +250,7 @@ namespace a9n::kernel
         {
             return convert_lookup_to_capability_error(slot_result.unwrap_error());
         }
-        return remove_slot(*slot_result.unwrap()).transform_error(convert_kernel_to_capability_error);
+        return remove_slot(*slot_result.unwrap()).transform_error(convert_reclamation_error);
     }
 
     capability_lookup_result capability_node::retrieve_slot(a9n::word index)
@@ -322,7 +331,7 @@ namespace a9n::kernel
                 auto result = remove_slot(slot);
                 if (!result)
                 {
-                    return capability_error::ILLEGAL_OPERATION;
+                    return result.transform_error(convert_reclamation_error);
                 }
             }
         }

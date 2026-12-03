@@ -1,3 +1,100 @@
+# x86_64 boot direct map
+
+```sh
+SANITIZE=1 sh test/host/run-boot-direct-map.sh
+```
+
+Runs the production boot page-table initializer against guarded storage. It
+checks both CPUID.PDPE1GB branches, every populated PDPT/PDE entry, the temporary
+low alias, unchanged page attributes, the former 16-GiB boundary, the observed
+high-RAM allocations and the final byte below the 512-GiB physical-address limit.
+With 1-GiB pages, the full PDPT maps that range without touching or enlarging the
+reserved page directories. CPUs without that feature retain the existing 16-GiB
+2-MiB-page fallback. Kernel image size, public interfaces and memory attributes
+are unchanged; high-RAM Kernel objects require a CPU supporting 1-GiB pages.
+
+# IRQ routing (A9N 0.4.0)
+
+```sh
+SANITIZE=1 sh test/host/run-irq-routing.sh
+SANITIZE=1 sh test/host/run-external-irq.sh
+SANITIZE=1 sh test/host/run-timer-irq.sh
+sh test/host/run-x86-irq-route.sh
+sh test/host/run-aarch64-irq-route.sh
+sh test/host/run-remote-call.sh
+SANITIZERS=thread sh test/host/run-remote-call.sh
+```
+
+The Kernel suites execute production IRQ ownership, Region/Port operations,
+Notification state and the common dispatcher with SMP on/off. They cover the
+six-word MAKE_PORT ABI (MR2..MR7), four-word GET_INFO, independent KEEP values,
+invalid attributes, SHARED/PER_CPU identity, failure rollback, pending replay,
+Notification unlink/reconnect, caller-driven reclamation and revoked capability aliases.
+The bounded IRQ_PORT_COUNT_MAX pool retains the shared capability object and
+slot.data record index. The existing revoke callback invalidates every peer Slot
+after detach succeeds and before releasing its record; no generation counter or extra lifecycle callback is
+needed. Tests use production Node reclamation for REVOKE and final REMOVE,
+including revocation through the first, middle and last alias, attenuated aliases,
+record reuse, copying/moving revoked Slots and unrelated IRQ owners. Real Node
+REVOKE/REMOVE calls retain retry authority on HAL or Notification cleanup failures,
+propagate TRY_AGAIN through ancestors, reject ACK through closing aliases and do
+not retry releases during unrelated allocations. Permanent errors remain errors.
+A chained irq_owner lookup distinguishes
+ownership from delivery CPU without a CPU-by-logical-IRQ array. irq_owner.affinity
+is the ownership CPU for PER_CPU, or CPU_COUNT_MAX for SHARED; target_cpu separately
+stores the delivery CPU.
+
+The four HAL operations are get_interrupt_scope, bind_interrupt,
+mask_interrupt and unbind_interrupt. mask_interrupt(irq, cpu, true) masks the
+input; false unmasks it. mask_interrupt_all(masked) controls the current CPU's
+interrupt enable state, not every CPU or every controller input.
+Native CPU/receiver lookup belongs to HAL.
+Native entry and the common dispatcher execute under one giant-lock scope;
+entry masks/completes before a notified driver can run. Notification delivery
+starts only with ACK. Unlink closes logical delivery but retains ownership.
+Unfinished releases keep ownership and return TRY_AGAIN. Only an explicit retry
+of REVOKE or the final REMOVE advances cleanup; Timer/IPI and allocation do not
+service a reclamation list. Closing Ports cannot resume Notification delivery.
+MAKE_PORT performs fallible validation and HAL binding before infallible Slot
+publication, so it needs no detached-record rollback queue.
+
+The x86 suite runs production routing with modeled IOAPIC/LAPIC access. It covers
+multiple controllers, non-identity CPU/APIC IDs, all nine KEEP/EDGE/LEVEL and
+KEEP/HIGH/LOW combinations, stable masks, Native conflicts, IRR/Remote-IRR drain,
+and MSI isolation without IOAPIC writes. Level-triggered lines cannot share a
+vector across CPUs because IOAPIC broadcast EOI matches the vector.
+The AArch64 suite runs production PPI/SPI binding with substituted platform
+operations. It checks banked PPI context, synchronous mask/unmask, direct shared-SPI
+control, KEEP forwarding, rejected polarity, rollback and pending release.
+It does not execute actual GIC MMIO or AArch64 exception entry on the host.
+
+Remote-call request management and lock coordination live in kernel/process;
+HAL retains IPI operations and the Native callbacks. The remote-call suite uses
+the production transport and contended giant-lock
+loop with two host threads. A waiter completes 10,000 operations while the issuer
+holds the lock. It checks applied-before-return semantics, memory publication,
+late IPI no-ops, cancellation before claim, send failure after claim, native
+errors and continued stop-request polling. The callback never acquires the lock.
+The default run uses AddressSanitizer and UndefinedBehaviorSanitizer; the separate
+thread run uses ThreadSanitizer. Neither is a hardware memory-model proof or a
+physical-machine latency benchmark.
+
+PC99 predefines MSI logical resources as (1 << 32) + vector, vector 0x30..0xef,
+per CPU. Platform boot information arch_info[16] supplies the CPU count and
+arch_info[17 + CPU] the physical APIC ID. Alpha selects a free logical resource;
+the user Driver derives message address/data. WORD_MAX is only a Nanami service
+request, never a Kernel IRQ number. IOAPIC registers belong exclusively to HAL;
+PCI/MSI configuration belongs exclusively to the user Driver.
+The current API cannot convey a device-specific stop/drain proof. Every released
+MSI receiver is therefore quarantined until reboot, even before its first ACK.
+Line allocation also respects this quarantine. Failed HAL binds publish no
+binding; this conservative final-release policy is not a dynamic MSI allocator.
+
+Nanami's tests/network/qemu-http.py --machine q35 --hpet-msi --gui-checks exercises
+MSI, USB IRQs, DHCP and HTTP. NANAMI_TIMER_IRQ_CPU=0 routes HPET IRQs to CPU 0
+while leaving the Timer Driver's scheduling affinity unchanged. Host models and
+QEMU do not replace physical I219/I211, IOAPIC or GIC hardware validation.
+
 # Physical page zero regression tests
 
 From the A9N repository root:
@@ -19,6 +116,25 @@ read-only/non-executable permissions, and rejection of invalid sizes, alignment
 and duplicate mappings. No host memory at address zero is accessed.
 
 These tests do not replace booting the kernel on actual hardware.
+
+# IPC fastpath isolation
+
+```sh
+sh test/host/run-ipc-codegen.sh
+sh test/host/run-ipc-fastpath-benchmark.sh
+```
+
+The code-generation test compiles baseline (`BASELINE_REF`, default `HEAD`) and
+current production IPC, Notification, Node lookup and syscall-entry translation
+units with the same LLVM toolchain. It requires byte-identical IPC, Notification
+and syscall-entry object files for x86_64 and AArch64, SMP on/off, O2 and O3.
+Node REVOKE/REMOVE intentionally changed to propagate TRY_AGAIN; its three lookup
+methods are checked separately for identical machine code and relocations.
+Temporary sources and objects are removed on exit. This checks code generation, not final-LTO
+placement, physical-machine cache effects or giant-lock contention.
+
+The host benchmark exercises real IPC CALL/Reply-Receive code with substituted
+HAL and scheduling effects. Its timings are not hardware syscall latencies.
 
 # Capability reclamation and lookup hot-path regressions
 
@@ -84,7 +200,8 @@ code; the ordinary lock-acquisition path is unchanged. IPI-send failure still
 precedes request publication, and ACK still follows the context switch.
 The stop protocol and its per-CPU requests live in `process/reclamation.cpp`;
 `process/lock.cpp` only implements the contended lock loop and calls its
-giant-lock reclamation hook.
+giant-lock reclamation and Native remote-call hooks. This stop-only suite has no
+Native requests; the separate remote-call suite exercises their production transport.
 
 A separate Release/full-LTO audit against the baseline above checked actual
 x86_64 and AArch64 kernel executables. Uncontended kernel entry retains the
@@ -163,27 +280,17 @@ sh test/host/run-external-irq.sh
 SANITIZE=1 sh test/host/run-external-irq.sh
 ```
 
-These compile the production `interrupt_manager.cpp` with x86_64 headers,
-both with and without SMP. Process lookup, notification delivery and HAL
-mask/EOI operations are substituted; the handler and its result/error chains
-are not. Ten scenarios, each exercised for IRQ 0, 12, 16 and 23, verify exactly
-one mask attempt followed by exactly one EOI attempt: success, missing
-manager/current process, notification failure,
-missing/invalid/null notification handler, invalid IRQ, mask failure and EOI
-failure. In particular, a mask failure must not skip EOI.
+This runs the IRQ routing suite through production `handle_interrupt`, including
+its giant-lock entry, with SMP on/off and optional sanitizers. HAL and scheduling
+effects are substituted. Owned routes mask before notification; every receive,
+including unowned and retiring vectors, attempts local EOI. Mask and notification
+failures must not skip EOI. Deferred updates may retry a failed mask afterwards.
 
-Before the fix, lookup/notification failures returned without completing the
-IRQ, and the successful path acknowledged before masking. The test reproduces
-the omitted completion; the updated handler passes both configurations and
-AddressSanitizer/UndefinedBehaviorSanitizer. These are error-injection tests,
-not evidence that a particular physical-machine hang took that path. They do
-not exercise real interrupt-controller behavior or the separate timer/IPI paths.
-
-Compile-time checks also pin the CPU exception boundary and Local APIC timer
-to vector `0x20`, the external IRQ base to `0x30`, and USB IRQ 16 to `0x40`.
-IRQ 23 must remain below the first reserved IPI vector in both SMP builds.
-The IO APIC still applies MADT overrides independently (e.g. IRQ 0 uses GSI 2
-but vector `0x30`); runtime routing and timer delivery require a boot test.
+Vector selection is user-level policy; tests do not assume `vector = 0x30 + GSI` or apply
+ISA overrides in Kernel. The HAL register-model suite checks reserved vectors,
+multiple IOAPICs, mask preservation and receive quiescence separately. QEMU
+checks exercise actual interrupt delivery but do not establish physical-machine
+behavior or replace testing the target device.
 
 # Timer IRQ completion regression tests
 

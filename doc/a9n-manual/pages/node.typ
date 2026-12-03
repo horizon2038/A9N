@@ -17,7 +17,7 @@ Nodeに対する操作では，Capability Callの対象となったNodeを転送
   [`MINT = 3`], [`MR2 = destination index` \ `MR3 = source descriptor` \ `MR4 = new rights`], [Source CapabilityをCopyし，Destination Rightsを`new_rights`へ縮退する．Target Nodeに`READ | WRITE`，Source Slotに`COPY`を要求する．], [`ILLEGAL_OPERATION`，`PERMISSION_DENIED`，`INVALID_ARGUMENT`，`FATAL`．],
   [`DEMOTE = 4`], [`MR2 = target index` \ `MR4 = new rights`], [Target SlotのRightsを縮退する．Node Slotに`WRITE`，Target Slotに`READ | WRITE`を要求する．], [`ILLEGAL_OPERATION`，`PERMISSION_DENIED`，`INVALID_ARGUMENT`．],
   [`REVOKE = 5`], [`MR2 = target index`], [Target Slotの派生Slotを削除し，Object固有の`revoke()`を呼ぶ．Target Slotに`READ | WRITE`を要求する．], [`ILLEGAL_OPERATION`，`INVALID_ARGUMENT`，Object固有Error．],
-  [`REMOVE = 6`], [`MR2 = target index`], [Target SlotをDependency列から外して初期化する．Node Slotに`READ`または`WRITE`，Target Slotに`READ | WRITE`を要求する．], [`PERMISSION_DENIED`，`INVALID_ARGUMENT`，`FATAL`．],
+  [`REMOVE = 6`], [`MR2 = target index`], [Target SlotをDependency列から外して初期化する．Node Slotに`READ`または`WRITE`，Target Slotに`READ | WRITE`を要求する．], [`PERMISSION_DENIED`，`INVALID_ARGUMENT`，`TRY_AGAIN`，`FATAL`．],
 )
 
 #figure([
@@ -106,6 +106,10 @@ SourceとDestinationに同じSlotを指定した場合の動作は定義され�
 
 `REVOKE`は，Target Slotに続くDependency列を走査し，Target Depthより深いSlotを順に削除する．削除するSlotがObjectへの最後の参照であれば，Slotの初期化前にObject固有の`revoke()`を呼ぶ．Target Slotが呼出し対象と同じNode Objectを参照する場合は，無限再帰を避けるためNode自身の`revoke()`を呼ぶ．
 
+IRQの配送排出などが未完了なら，Objectの`TRY_AGAIN = 7`を祖先Nodeまで伝播する．削除に失敗したSlotは初期化せず，再試行の権限と資源所有権を保持する．Userが同じREVOKEまたは最後のAliasのREMOVEを再試行する．Timer，IPI，別資源の割り当てによる自動回収は行わない．
+
+再帰的な回収では，現在処理中のSlotを途中で消さないよう保護する．`slot.reclaiming`はその呼出しの間だけ有効な内部状態であり，ErrorやTRY_AGAINで戻る場合も解除する．回収待ちを表す永続FlagやQueueではない．GenericのCapabilityをそのGenericから生成したNode内へ移しているなど，処理中のSlotを破壊する構成は拒否する．この場合はUserがCapabilityを回収対象外のNodeへMOVEしてから再試行する．
+
 #notice(
   [CAUTION],
   [RevokeとRemoveは不可分ではない．Childの削除中にErrorが起きても，削除済みのSlotは元に戻らない．Objectごとの`revoke()`には空実装が残るため，操作の成功だけを見て全Resourceが解放されたと判断してはならない．],
@@ -119,4 +123,4 @@ Destination Slotが使用中の場合，Low-levelのCopyまたはMoveは`kernel_
 
 == Concurrency
 
-NodeのSlot配列とDependency Linkに共通Lockはない．同じNodeに対する`COPY`，`MOVE`，`MINT`，`DEMOTE`，`REVOKE`，`REMOVE`は，ユーザ空間で同期する必要がある．同じDestination Indexを使う操作は，必ず直列化する．
+SMP Buildでは，Node操作とDependency Linkの更新を共通Giant Lock内で直列化する．ただし複数Capability Callを一つのTransactionにはしない．同じDestination Indexを使う複数操作や，Driver停止からIRQ解放までの順序はUser-level Resource Managerが同期する．

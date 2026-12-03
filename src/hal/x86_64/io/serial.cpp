@@ -65,6 +65,7 @@ namespace a9n::hal
         x86_64::port_write_8(x86_64::COM_1, static_cast<uint8_t>(data));
     }
 
+    /*
     void write_string_serial(const char *out)
     {
         if (!out)
@@ -74,6 +75,33 @@ namespace a9n::hal
         while (*out)
         {
             write_serial(*out++);
+        }
+    }
+    */
+
+    void write_string_serial(const char *out)
+    {
+        using namespace x86_64;
+
+        constexpr uint8_t THRE         = 1U << 5;
+        constexpr size_t  TX_FIFO_SIZE = 16;
+
+        if (!out)
+        {
+            return;
+        }
+
+        while (*out)
+        {
+            while (!(port_read_8(COM_1 + LSR) & THRE))
+            {
+                asm volatile("pause");
+            }
+
+            for (size_t i = 0; i < TX_FIFO_SIZE && *out; ++i)
+            {
+                port_write_8(COM_1, static_cast<uint8_t>(*out++));
+            }
         }
     }
 }

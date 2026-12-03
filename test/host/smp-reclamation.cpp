@@ -130,6 +130,7 @@ namespace a9n::hal
         *address = value;
     }
     void spin_wait() {}
+
     void restart_syscall(process &process)
     {
         CHECK(cpu_local_variables[core_number].is_idle);
@@ -140,6 +141,9 @@ namespace a9n::hal
 
 namespace a9n::kernel
 {
+    // This suite has no Remote Calls; production transport is tested separately.
+    void service_remote_call() {}
+
     kernel_result process_manager::mark_suspended(process &process)
     {
         process.status = process_status::BLOCKED_SUSPEND;

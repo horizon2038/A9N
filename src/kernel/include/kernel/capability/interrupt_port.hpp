@@ -5,9 +5,6 @@
 #include <kernel/capability/notification_port.hpp>
 #include <kernel/interrupt/irq_notification_handlers.hpp>
 
-#include <liba9n/libcxx/array>
-#include <liba9n/option/option.hpp>
-
 namespace a9n::kernel
 {
     class interrupt_port;
@@ -29,22 +26,21 @@ namespace a9n::kernel
             OPERATION_BIND_NOTIFICATION_PORT,
             OPERATION_UNBIND_NOTIFICATION_PORT,
             OPERATION_ACK,
-            OPERATION_GET_IRQ_NUMBER,
+            OPERATION_GET_INFO,
         };
 
         enum result_index : a9n::word
         {
-            RESULT_IS_SUCCESS = 0, // reserved
-            RESULT_ERROR_CODE,     // reserved
-
-            // for GET_IRQ_NUMBER
-            RESULT_IRQ_NUMBER,
+            RESULT_INPUT = 2,
+            RESULT_CPU,
+            RESULT_TRIGGER,
+            RESULT_POLARITY,
         };
 
       public:
         bool is_same_object(const capability_slot &left, const capability_slot &right) const override
         {
-            return left.data[0] == right.data[0];
+            return left.data[0] < irq_notification_handlers.size() && left.data[0] == right.data[0];
         }
 
         capability_result execute(process &owner, capability_slot &self) override;
@@ -52,7 +48,7 @@ namespace a9n::kernel
         capability_result operation_bind_notification_port(process &owner, capability_slot &self);
         capability_result operation_unbind_notification_port(process &owner, capability_slot &self);
         capability_result operation_ack(process &owner, capability_slot &self);
-        capability_result operation_get_irq_number(process &owner, capability_slot &self);
+        capability_result operation_get_info(process &owner, capability_slot &self);
 
         capability_result revoke(capability_slot &self) override;
 
@@ -76,8 +72,7 @@ namespace a9n::kernel
     // on-memory representation of interrupt port slot data (slot-local information)
     struct interrupt_port_info
     {
-        a9n::word irq_number;
-        a9n::word flags;
+        a9n::word record;
     };
 
     inline interrupt_port_info
@@ -85,8 +80,7 @@ namespace a9n::kernel
     {
         interrupt_port_info info;
 
-        info.irq_number = data[0];
-        info.flags      = data[1];
+        info.record = data[0];
 
         return info;
     }
@@ -94,35 +88,29 @@ namespace a9n::kernel
     inline capability_slot_data
         convert_interrupt_port_info_to_slot_data(const interrupt_port_info &info)
     {
-        capability_slot_data data;
+        capability_slot_data data {};
 
-        data[0] = info.irq_number;
-        data[1] = info.flags;
+        data[0] = info.record;
 
         return data;
     }
 
-    inline kernel_result try_configure_interrupt_port_slot(
+    inline void configure_interrupt_port_slot(
         capability_slot &slot,
         interrupt_port  &port,
-        a9n::word        irq_number,
-        a9n::word        flags
+        a9n::word        record
     )
     {
         slot.init();
         slot.component = &port;
         slot.type      = capability_type::INTERRUPT_PORT;
         slot.rights    = capability_slot::ALL;
-        slot.data.fill(0);
 
         slot.data = convert_interrupt_port_info_to_slot_data(
             {
-                .irq_number = irq_number,
-                .flags      = flags,
+                .record = record,
             }
         );
-
-        return {};
     }
 }
 

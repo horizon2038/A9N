@@ -15,7 +15,7 @@
   [基本Page Size], [4 KiB．`PAGE_SIZE = 4096`，`INITIAL_FRAME_SIZE_BITS = 12`．],
   [User Address], [`0 <= address < 0x0000_8000_0000_0000`．上限値は含まれない．],
   [Kernel Direct Map], [物理Addressに`KERNEL_VIRTUAL_BASE = 0xffff_8000_0000_0000`を論理和したVirtual Addressを用いる．],
-  [IRQ数], [`IRQ_NUMBER_MAX = 256`．A9Nが公開するIRQ番号は0から255である．],
+  [IRQ資源], [GICv2の利用可能なPPI／SPIを論理資源とする．SGIとKernel TimerはUser IRQ Portへ割り当てない．],
 )
 
 BoardまたはEmulator固有実装は`-DPLATFORM={PLATFORM}`で選択し，`src/hal/aarch64/platform/{PLATFORM}`へ配置する．対象Revisionで実装されているPlatformは`qemu`と`rpi4b`である．Architecture共通部はEL Transition，Page Table，Context，A9N Boot Protocol構築を担当する．Platform部はEntry，Serial，Interrupt Controller，TimerなどHardware依存処理を担当する．
@@ -140,7 +140,11 @@ Exception EntryがKernel Stackへ作るFrameは304 byteである．先頭の35 W
   [その他], [`ARCHITECTURE`], [`MR5 = ELR_EL1`，`MR6 = ESR_EL1`．],
 )
 
-IRQ HandlerはGICから返されたInterrupt IDが1020未満の場合だけDispatchする．System Timer，Reschedule SGI，TLB Invalidate SGIはHAL内部Handlerへ渡し，その他のIRQはArchitecture-independent Interrupt Dispatcherへ渡す．Device DriverがInterrupt Portの`ACK`を呼ぶと，HALは現在ActiveなIRQへEnd-of-interruptを発行する．
+IRQ HandlerはGICから返されたInterrupt IDが1020未満の場合だけDispatchする．System Timer，Reschedule SGI，TLB Invalidate SGI，Remote Call SGIはUser IRQ Portへの配送から除外し，Remote Call SGIはKernelの`service_remote_call()`へ接続する．外部IRQはGiant Lock内で入力をMaskし，受信CPU上のEOIを完了してから論理IRQ番号と受信CPUを共通Dispatcherへ渡す．通知先がなくてもNative完了処理を行う．
+
+SPIは`SHARED`，PPIは`PER_CPU`として管理し，SPIの配送先には指定CPUのGIC Target Maskを設定する．PPIのBanked Register操作は保存された対象CPUで実行し，必要な場合だけ同期Remote Callを使う．Driverの`ACK`は保留通知を再配送するか，対象入力をUnmaskする．Remote Call受信はGiant Lockを取得せず，Lock待ち中も要求を処理する．
+
+TriggerのKeepは既存ICFGRを維持し，Edge／Levelの明示指定は設定後のReadbackで確認する．PolarityはActive High固定であり，Keep／Highは受理し，Lowは拒否する．このGICv2 BackendにはMSI論理資源を定義しない．資源解放時にPending／Activeが残っていれば`TRY_AGAIN`を返し，Userによる再試行まで所有権を保持する．
 
 == Page Table ABI
 

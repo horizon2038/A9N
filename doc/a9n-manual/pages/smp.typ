@@ -51,6 +51,8 @@ SMP Buildは，次のKernel Entryの先頭で共通Giant Lockを取得する．
 
 LockはHandlerから戻るときに解放する．したがって，複数CoreのUser Processは並行実行するが，同時にKernel Objectを操作できるCoreは一つである．Capability Object，Ready Queue，IPC Queue，Notification Queue，Reply Stateの更新は，この直列化領域内で実行する．ObjectごとのLockはSMPの整合性境界ではない．
 
+Kernelの同期Remote Call受信はこのLock取得の対象外である．受信側は限定されたNative操作のCallbackだけを実行し，Kernel ObjectやSchedulerを操作しない．External IRQではHALがGiant Lockを取得し，Native受信状態の確立から共通Dispatcherまでを同じ同期範囲に置く．
+
 Reschedule IPIを送るCoreは，Remote CoreがIPI Handlerを完了するまでGiant Lockを保持して待機しない．送信側は対象ProcessをRemote Ready Queueへ追加してIPIを送信し，現在Coreの処理を続けてKernel Entryから戻る．Remote CoreはGiant Lockを取得した後にSchedulerを実行する．
 
 #notice(
@@ -75,7 +77,7 @@ AArch64 HALはU-Bootが渡したDTBの`/cpus`を列挙し，`MPIDR_EL1`と一致
 
 対象Revisionでは，QEMU `virt`のPSCIによる4 Core起動と，Raspberry Pi 4 Model B実機のSpin Tableによる4 Core起動を検証済みである．Raspberry Pi 4 Model BではCore 1から3の起動，各CoreのGICv2 CPU Interface，Generic Timer，Process Manager，IDLE Processの初期化，および全CoreのOnline到達を実機Logで確認している．
 
-v0.2.0はBoot段階ですべてのCoreを起動することを前提とする．CoreごとのOnline FlagをRuntime Schedulingに使用せず，Affinityの有効範囲には`core_count()`が返すBoot時の起動Core数を用いる．Enabled Processorが一つだけの場合，SMP BuildでもCore 0だけで実行を継続する．
+対象RevisionはBoot段階ですべてのCoreを起動することを前提とする．CoreごとのOnline FlagをRuntime Schedulingに使用せず，Affinityの有効範囲には`core_count()`が返すBoot時の起動Core数を用いる．Enabled Processorが一つだけの場合，SMP BuildでもCore 0だけで実行を継続する．
 
 x86_64のIPI送信経路は8 bitのDestination APIC IDを用いる．APの一時Boot StackはLocal APIC IDで選択するため，Local APIC IDが`CPU_COUNT_MAX`（64）以上のAPはSMP起動対象として扱えない．また，起動数はBSPを含めて64 Coreで打ち切る．
 
@@ -108,6 +110,16 @@ PCBの`CONFIGURE`は，`configuration_info`のBit 9と`MR12`を使用してCPU A
 READY Processまたは割当て先Coreで実行中のProcessに対して，別CoreへのAffinity変更はできない．Process Managerは対象をSuspendし，Context切替完了のACKを含む成功を確認してからAffinityを変更してResumeする必要がある．Kernel lock待ちのsyscall入口を停止した場合は，停止対象Coreがsyscall再実行位置を確定してからACKを返す．IRQ入口では通常の継続位置を維持する．追加処理は停止要求を扱う競合経路に限定し，無競合のlock取得時に入口状態を保存しない．v0.2.0は自動Migration，Work Stealing，Ready Queue間のLoad Balancingを実装しない．
 
 Local APIC TimerまたはAArch64 Generic TimerはCoreごとにQuantumを更新する．BSPがSystem Clock Frequencyを指定し，APはRelease後に同じ周波数で各CoreのTimerを開始する．Timer Tickは現在CoreのProcess Managerだけを操作する．
+
+== IRQ Affinity and Synchronous Remote Call
+
+Interrupt Regionの`MAKE_PORT`はIRQ配送先の論理CPUを一つ指定する．この配送先はPortの存続中に変更できず，Driver ProcessやNotification待機ProcessのAffinityとは独立している．対応するHALは指定CPUへHardware IRQを直接配送し，対応不能な配送先は作成時に拒否する．User Processを起床するReschedule IPIと，Device IRQの配送先を混同してはならない．
+
+対象CPUでしか実行できないNative操作だけに，Kernelの`call_on_cpu()`を使用する．要求管理と同期は`kernel/process`に置き，HALはNative操作のCallbackを渡す．GICv2のBanked PPI設定・Maskや，x86_64の受信資源解放時のLocal APIC状態確認が該当する．IOAPICやGIC SPIの共有設定を含むすべてのACKを，無条件に対象CPUへ転送するわけではない．
+
+発行側はGiant Lockで要求を直列化し，対象CoreへRemote Call IPIを送る．受信側はGiant Lockを取得せず要求を一度だけ取得し，Native操作の完了を通知する．Giant Lockの取得待ちLoopも`service_remote_call()`を呼ぶため，対象CoreがLockを待っていても要求は進行する．要求の公開と完了確認にはrelease/acquireを用い，遅れて到着したIPIは完了済み要求を再実行しない．CallbackはGiant Lockの取得や発行側の進行待ちを行ってはならない．
+
+`mask_interrupt()`の成功は必要なNative操作の適用完了を表し，要求を登録しただけでは成功にしない．Unmask直後に次のIRQが到着して再びACK待ちになっても，元の操作は完了済みである．この経路に新しいSyscall保留Queueや公開Ticket APIは設けない．同一Core IPCのMessage転送とDirect Scheduleの経路は変更しない．
 
 == Inter-core IPC and Notification
 

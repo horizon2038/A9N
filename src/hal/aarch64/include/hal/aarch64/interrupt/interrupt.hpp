@@ -14,6 +14,7 @@ namespace a9n::hal::aarch64
 
     inline constexpr a9n::word IPI_RESCHEDULE_ID     = 0;
     inline constexpr a9n::word IPI_INVALIDATE_TLB_ID = 1;
+    inline constexpr a9n::word IPI_REMOTE_CALL_ID = 2;
 
     extern "C" char aarch64_exception_vectors[];
 }

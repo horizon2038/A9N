@@ -13,7 +13,7 @@
   [基本Page Size], [4 KiB．`PAGE_SIZE = 4096`，`INITIAL_FRAME_SIZE_BITS = 12`．],
   [User Address], [`0 <= address < 0x0000_7fff_ffff_ffff`．上限値は含まれない．],
   [Kernel Direct Map], [物理Addressへ`KERNEL_VIRTUAL_BASE`を加えたVirtual Addressを用いる．],
-  [IRQ数], [`IRQ_NUMBER_MAX = 256`．IRQ番号は0から255である．],
+  [IRQ資源], [IOAPICのGSIは共有資源，`(1 << 32) + vector`はCPU固有のMSI資源．Native Vector空間のSizeと論理IRQ番号の上限は同じではない．],
   [実行Model], [SMPをBuild時に選択できる．最大64 Core．共有Address SpaceのRemote TLB Shootdownを実装する．],
 )
 
@@ -129,15 +129,23 @@ Byte Width 1，2，4は，順に8 bit，16 bit，32 bitの命令へ対応する�
 
 BSP／APは各CPUの初期化でPAT#raw("[0]")をWB，PAT#raw("[1]")をWC，PAT#raw("[3]")をUCへ設定し，他の5 EntryとMTRRは維持する．必要なEntryが既に一致する場合は書込みやCache／TLB処理を行わない．変更時はCacheをDisableして`WBINVD`を実行し，PGEのClear，PAT書込み，CR3再Load，再度の`WBINVD`を行ってCR0/CR4を復元する．Boot Memory Map，GOP Geometry，共有の初期化済みFlagには依存しない．
 
-KernelはEarly Direct Mapを2 MiB Leafのまま維持し，Device境界の分割やBoot Memory MapのPage Count変更を行わない．APICのメモリ属性はFirmwareの設定に任せる．A9NLoader-rsに独自のAPIC Mode／BaseやMTRR属性の受入れ検査・起動拒否を設けず，MTRRの修正も行わない．同一Physical Regionに対するUser MappingのCache Type整合性はUserが管理する．
+Early BootはCPUIDのPDPE1GBを検査する．1 GiB Page対応CPUでは既存PDPTの512 Entryを1 GiB Leafとして使い，物理Address `0 <= address < 512 GiB`をDirect Mapする．非対応CPUでは従来の2 MiB Leafによる16 GiBのDirect Mapを維持する．追加のPage Table領域は確保しない．64 GiBなどの大容量RAMから16 GiB以上のKernel Object用Memoryを割り当てる構成では，1 GiB Page対応CPUが必要である．
+
+Direct Mapの拡張は従来のPage属性を維持し，Device境界の分割やBoot Memory MapのPage Count変更を行わない．APICのメモリ属性はFirmwareの設定に任せる．A9NLoader-rsに独自のAPIC Mode／BaseやMTRR属性の受入れ検査・起動拒否を設けず，MTRRの修正も行わない．同一Physical Regionに対するUser MappingのCache Type整合性はUserが管理する．
+
+HAL初期化後の`arch_info[16]`は利用可能な論理CPU数，`arch_info[17 + cpu]`はそのCPUのPhysical APIC IDを表す．Initはこの情報をUser-level Platform Driverへ渡し，MSIのNative宛先を解決できる．これはBootloader入力の必須Fieldではなく，HALが起動時に補うPC99の規約である．
 
 InitのStack Pointerは0のままUser Modeへ復帰する．Init Entryは，CまたはC++のPrologueを実行する前に，Assembly StubでMap済みStackの上端を`RSP`へ設定する必要がある．
 
 == Interrupt
 
-IRQ番号は0から255である．Hardware IRQをNotification Portへ配送した後，KernelはIRQをAcknowledgeしてMaskする．DriverはDevice固有のStatusを処理してからInterrupt Portの`ACK`を呼び，IRQをUnmaskする必要がある．
+IOAPICに属するGSIを論理IRQ番号とし，`SHARED`として管理する．HALはMADTのControllerとGSI範囲を解決し，Port作成時に対象CPUのPhysical APIC IDへ配送するRedirection Entryを設定する．Native VectorはHAL内部で選び，ほかの入力やMSI受信資源との競合を検査する．Level-triggered入力はBroadcast EOIによる競合を避けるため，CPUが異なる場合も同じVectorを共有しない．IOAPIC共有Registerを操作する主体はHALだけである．
 
-Bind済みHandlerがないIRQはユーザ空間へ配送されない．Bind済みHandlerがない場合，カーネルはIRQをAcknowledgeまたはMaskしない．Interrupt Controllerに残る状態は，x86_64 HALのController実装に依存する．
+MSIは`(1 << 32) + vector`，`0x30 <= vector < 0xf0`をCPUごとの論理資源として事前定義する．User Platform Driverはこの固定規約と`arch_info`のAPIC IDから受信先を求め，Device DriverがMSI Address／DataとPCI Registerを設定する．固定入力属性はEdge／Active Highであり，Keepまたは一致する明示指定だけを受け付ける．8 bit Physical Destinationで表現できないAPIC IDとBroadcast宛先は拒否する．
+
+Hardware IRQ EntryはGiant Lock内でNative Vectorを論理IRQへ変換し，必要なMaskとLocal APIC EOIを完了してから共通Dispatcherを呼ぶ．通知先がない場合もEOIを行う．DriverはDevice Statusを処理してから`ACK`する．ACKは保留通知を再配送するか，Portに保存されたCPUを対象に受信を再開する．MSIの発生源制御はDevice Driverに残り，HALのMaskをDevice側のMSI Maskと同一視してはならない．
+
+Port解放時は対象CPUのLocal APIC IRR／ISRと，入力の配送状態を確認する．未排出なら`TRY_AGAIN`を返す．MSI送信停止・排出の証明を受け取る経路はないため，解放したMSI受信資源は再起動まで隔離し，通常入力にも再割当てしない．
 
 /*
 == VMX

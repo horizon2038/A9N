@@ -32,6 +32,8 @@ Directory名はCMakeの`ARCH`値と一致させる．Board固有Directory名は`
 
 `main.cpp`は`hal/interface/hal.hpp`だけをIncludeする．ほかのKernel共通実装は必要な`hal/interface/*.hpp`を直接Includeしてよいが，Architecture／Platform固有Headerや条件分岐を持たない．HAL Interfaceはfree functionであり，Runtime FactoryとVirtual Classを使用しない．各Architecture／Platformは同じSymbolを実装し，Build時に選択されたObjectだけをLinkする．
 
+Kernel向けHAL操作の宣言は`include/hal/interface/`へ配置する．Native Callbackの契約`hal::remote_operation`も`hal/interface/cpu.hpp`で定義し，Kernel側に再定義しない．Native IRQの対応表を持つ`include/hal/interrupt/interrupt_binding.hpp`はHAL内部の実装であり，共通KernelからIncludeしない．同期Remote Callの要求管理・完了待ち・Giant Lockとの協調は`kernel/process/remote_call.hpp`と`src/kernel/process/remote_call.cpp`が担当し，IPI送受信とCallback内のNative操作はHALが担当する．
+
 == Architecture Constants
 
 `include/hal/arch/arch_types.hpp`はKernel Data StructureとABI Sizeを決める．少なくとも次の定数を定義する必要がある．
@@ -47,11 +49,10 @@ Directory名はCMakeの`ARCH`値と一致させる．Board固有Directory名は`
   [`FLOATING_CONTEXT_SIZE`], [Floating-point ContextのWord数．],
   [`VIRTUAL_CPU_CONTEXT_SIZE`], [Virtual CPU Context Buffer Size．Virtualization未完成でもBuildに必要である．],
   [`VIRTUAL_CPU_STATE_COUNT`], [Virtual CPU State Descriptor数．],
-  [`IRQ_NUMBER_MAX`], [Kernel IRQ Handler TableのEntry数．],
   [`INITIAL_FRAME_SIZE_BITS`], [Init ImageをMapするFrame Size Bits．BootloaderのImage Size単位と一致させる．],
 )
 
-Kernel共通Codeには，Page Size，Word幅，DescriptorのDepth幅，Kernel Direct Mapを固定値として扱う処理がある．異なる値を採用するPortでは，HALだけでなくKernel共通ABIも変更する必要がある．対象Revisionが仮定する値は「x86_64 ABI」に記載する．
+共通Kernelの同時所有IRQ Port数は`kernel/interrupt/interrupt.hpp`の`IRQ_PORT_COUNT_MAX`で制限する．これはArchitecture定数ではなく，Native IRQ番号空間のSizeから独立した管理レコード数である．HAL固有の受信表には，Backendが必要とするNative番号空間の定数を使用する．Kernel共通Codeには，Page Size，Word幅，DescriptorのDepth幅，Kernel Direct Mapを固定値として扱う処理がある．異なる値を採用するPortでは，HALだけでなくKernel共通ABIも変更する必要がある．対象Revisionが仮定する値は「x86_64 ABI」に記載する．
 
 == Required HAL Interfaces
 
@@ -62,7 +63,7 @@ Kernel共通Codeには，Page Size，Word幅，DescriptorのDepth幅，Kernel Di
   [CPU-local State], [`cpu.hpp`，`lock.hpp`], [Core番号，CPU-local Pointer，Kernel Lockを提供する．],
   [Process Context], [`process_manager.hpp`], [Context初期化，Context Switch，Restore，Message Register，General Register，User Address検査を実装する．],
   [Memory], [`memory_manager.hpp`], [Address Space作成，Page TableとFrameのMap／Unmap，Depth探索，Frame Size検査を実装する．],
-  [Interrupt], [`interrupt.hpp`], [Timer，Kernel Call，IRQ，Fault Handler登録とIRQ Mask／Unmask／Ackを実装する．],
+  [Interrupt], [`interrupt.hpp`], [Handler登録，IRQ資源属性・結合・Mask・解除，現在CPUの割り込み許可・禁止を実装する．Timer／IPIの完了処理はIRQ Portとは別に維持する．],
   [Timer], [`timer.hpp`], [System Clock Frequency設定を実装する．],
   [Port I/O], [`port_io.hpp`], [Architectureが持つI/O SpaceのRead／Writeを実装する．MMIO ArchitectureはCompatibility方針を定義する．],
   [Serial], [`serial.hpp`], [Early Boot Logger用Serial Driverを実装する．],
@@ -91,7 +92,26 @@ SMP Portは，Core列挙と起動，CPU-local Pointer，Core数，Reschedule IPI
 
 Architecture ExceptionはA9Nの`fault_type`へ変換する．Memory FaultにはFault AddressとInstruction-fetchの区分を付ける．Invalid Instruction，Arithmetic Fault，Invalid Kernel Call，Architecture Faultは，Resolver IPCへ配送できる情報へ変換する．回復できないExceptionは`FATAL`として扱う．
 
-外部IRQは0から`IRQ_NUMBER_MAX - 1`までのKernel IRQ番号へ正規化する．Timer IRQはProcess Managerの`handle_timer()`へ接続する．外部IRQはNotification後にMaskし，Interrupt Portの`ACK`でUnmaskする．
+外部IRQの論理番号はHALの信頼された資源定義から解決する．Native Vector，INTID，Claim Tokenを共通Kernelへ露出させず，IRQ Portには次の四つの操作を提供する．
+
+```cpp
+liba9n::result<irq_scope, hal_error>
+    get_interrupt_scope(a9n::word irq_number);
+hal_result bind_interrupt(a9n::word irq_number, a9n::word target_cpu,
+                          irq_trigger trigger, irq_polarity polarity);
+hal_result mask_interrupt(a9n::word irq_number, a9n::word target_cpu, bool masked);
+hal_result unbind_interrupt(a9n::word irq_number, a9n::word target_cpu);
+```
+
+`get_interrupt_scope()`は副作用なく`SHARED`または`PER_CPU`を返し，未定義資源を拒否する．`bind_interrupt()`は対象CPU，入力属性，所有権，Native受信資源の競合を検証し，失敗時は途中の確保を取り消す．TriggerとPolarityの`KEEP`はそれぞれの既存設定を維持し，明示指定は適用または固定値との一致を検証する．不適用・未対応の指定は拒否し，`KEEP`からMSIかどうかを推測しない．
+
+`mask_interrupt(irq, cpu, true)`は入力をMaskし，`false`はUnmaskする．成功は必要な操作の適用完了を意味する．対象はPortに保存した論理CPUであり，ACKを呼んだCPUから推測しない．対象CPUのContextが必要ならKernelの同期Remote Callを使い，受信側とGiant Lock待機側の両方で要求を処理する．そのCallbackはGiant Lockを取得しない．Device側のMSI Maskと送信開始・停止はUser Driverが担当する．
+
+HALはNative受信に必要なMask／EOI／Completionを行い，`handle_interrupt(irq_number, receiving_cpu)`へ論理番号と実際の受信CPUを渡す．共通KernelにController種別の分岐を置かない．Native受信状態の確立とACKを同じ同期範囲で直列化し，旧IRQの処理が新しいACKを後から取り消さないようにする．現x86_64／GICv2 BackendはGiant Lock内でMask・EOIを済ませてから通知する．通知先がなくてもNative完了処理を省略しない．
+
+`unbind_interrupt()`は結合を閉じ，配送中の旧IRQが新しい所有者へ届く状態で受信資源を再利用してはならない．排出未完了なら`TRY_AGAIN`を返し，関連情報を保持する．UserがREVOKE／REMOVEを再試行し，KernelはTimer等による自動回収を行わない．送信停止の確認手段がないPC99 MSI受信資源は，再起動まで再利用しない．
+
+Timer IRQは従来どおりProcess Managerの`handle_timer()`へ接続し，IPIとともにIRQ Portの所有権から分離する．`mask_interrupt_all(bool masked)`も別契約であり，現在CPUの割り込み許可・禁止を制御する．全CPUやController全入力の一括Mask操作ではない．
 
 == Boot Protocol Port
 

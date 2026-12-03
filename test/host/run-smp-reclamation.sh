@@ -2,6 +2,7 @@
 set -eu
 a9n_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 test_dir=$(mktemp -d)
+trap 'rm -r "$test_dir"' EXIT HUP INT TERM
 compiler=${CXX:-clang++}
 "$compiler" -std=c++20 -O1 -g -DNDEBUG -DA9N_CONFIG_ENABLE_SMP \
     -fsanitize=address,undefined -fno-sanitize-recover=all -pthread \
@@ -12,4 +13,3 @@ compiler=${CXX:-clang++}
     "$a9n_dir/src/kernel/process/lock.cpp" \
     "$a9n_dir/src/kernel/process/reclamation.cpp" -o "$test_dir/smp-reclamation"
 "$test_dir/smp-reclamation"
-printf 'Host test binary: %s\n' "$test_dir/smp-reclamation"

@@ -17,6 +17,7 @@ namespace
       public:
         unsigned finalized = 0;
         bool fail = false;
+        bool retry = false;
         bool value_identity = false;
         capability_node *reclaiming_node = nullptr;
         bool is_same_object(const capability_slot &a, const capability_slot &b) const override
@@ -37,6 +38,10 @@ namespace
                 // when a finalizer performs an internal lookup on that Node.
                 auto slot = reclaiming_node->traverse_slot(a9n::word { 15 } << 60, 4, 0);
                 CHECK(slot && slot.unwrap() == reclaiming_node->retrieve_slot(15).unwrap());
+            }
+            if (retry)
+            {
+                return capability_error::TRY_AGAIN;
             }
             if (fail)
             {
@@ -419,6 +424,45 @@ namespace
         CHECK(!d.node.is_reclaiming());
         CHECK(d.slots[0].type == capability_type::NONE);
     }
+
+    void retryable_parent_reclamation()
+    {
+        constexpr a9n::word operations[] { 5, 6 }; // Node REVOKE and REMOVE.
+        for (a9n::word operation : operations)
+        {
+            directory outer, inner;
+            test_object blocked, completed, parent;
+            capability_slot generic {};
+            configure(generic, parent);
+            generic.type = capability_type::GENERIC;
+            CHECK(try_configure_capability_node_slot(outer.slots[0], inner.node));
+            generic.insert_child(outer.slots[0]);
+            configure(inner.slots[0], completed);
+            configure(inner.slots[1], blocked);
+            blocked.retry = true;
+            process owner {};
+            ipc_buffer buffer {};
+            owner.buffer = &buffer;
+            buffer.messages[1] = operation;
+            buffer.messages[2] = 0;
+            auto failed = outer.node.execute(owner, outer.authority);
+            CHECK(!failed && failed.unwrap_error() == capability_error::TRY_AGAIN);
+            CHECK(completed.finalized == 1 && inner.slots[0].type == capability_type::NONE);
+            CHECK(blocked.finalized == 0 && inner.slots[1].component == &blocked);
+            CHECK(outer.slots[0].component == &inner.node);
+            CHECK(generic.has_child() && parent.finalized == 0);
+            CHECK(!inner.node.is_reclaiming() && !outer.slots[0].reclaiming);
+            auto ancestor = generic.try_revoke();
+            CHECK(!ancestor && ancestor.unwrap_error() == kernel_error::TRY_AGAIN);
+            CHECK(parent.finalized == 0 && generic.has_child());
+            blocked.retry = false;
+            CHECK(outer.node.execute(owner, outer.authority));
+            CHECK(completed.finalized == 1 && blocked.finalized == 1);
+            CHECK(generic.try_revoke());
+            CHECK(parent.finalized == 1 && !generic.has_child());
+            CHECK(outer.authority.try_remove_and_init());
+        }
+    }
 }
 
 namespace a9n::hal
@@ -444,5 +488,6 @@ int main()
     node_geometry_is_checked_at_creation();
     monadic_node_traversal();
     reclamation_state_is_not_lookup_geometry();
+    retryable_parent_reclamation();
     puts("Capability reclamation: peers, value identities, weak rights, Nodes, cycles, failure and lookup PASS");
 }

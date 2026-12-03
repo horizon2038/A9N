@@ -14,14 +14,11 @@ namespace a9n::kernel
             OPERATION_TYPE,
 
             IRQ_NUMBER,
+            CPU_NUMBER,
+            TRIGGER,
+            POLARITY,
             TARGET_NODE,
             TARGET_NODE_INDEX,
-        };
-
-        enum result_index : a9n::word
-        {
-            IS_SUCCESS = 0,
-            ERROR_CODE,
         };
 
         enum operation_type : a9n::word

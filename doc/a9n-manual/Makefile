@@ -18,7 +18,7 @@ RESOURCES := $(shell find $(RESOURCEDIR) -type f -name "*.typ")
 
 all : $(BUILDDIR)/$(TARGET)
 
-$(BUILDDIR)/$(TARGET) : $(MAIN_PAGE) $(PAGES) $(COMPONENTS) $(RESOURCES)
+$(BUILDDIR)/$(TARGET) : $(MAIN_PAGE) $(PAGES) $(COMPONENTS) $(RESOURCES) version.txt
 	typst compile $< $@ --root $(ROOTDIR)
 
 watch : $(MAIN_PAGE)

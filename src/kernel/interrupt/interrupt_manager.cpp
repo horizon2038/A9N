@@ -1,6 +1,7 @@
 #include <kernel/interrupt/interrupt_manager.hpp>
 
 #include <kernel/capability/ipc_port.hpp>
+#include <kernel/capability/notification_port.hpp>
 #include <kernel/interrupt/irq_notification_handlers.hpp>
 #include <kernel/kernelcall/kernel_call.hpp>
 #include <kernel/process/cpu.hpp>
@@ -9,6 +10,7 @@
 #include <kernel/types.hpp>
 #include <kernel/utility/logger.hpp>
 
+#include <hal/interface/cpu.hpp>
 #include <hal/interface/interrupt.hpp>
 
 namespace a9n::kernel
@@ -58,35 +60,93 @@ namespace a9n::kernel
     {
         a9n::kernel::utility::logger::printk("Initializing IRQ notification handlers ...\n");
 
-        for (auto i = 0; i < a9n::hal::IRQ_NUMBER_MAX; i++)
+        initialize_irq_records();
+    }
+
+    kernel_result
+        interrupt_manager::notify_interrupt(irq_notification_handler &handler, process &current)
+    {
+        if (handler.slot.type != capability_type::NOTIFICATION_PORT || !handler.slot.component)
         {
-            irq_notification_handlers[i].irq_number = i;
-            irq_notification_handlers[i].slot.init();
+            return kernel_error::TRY_AGAIN;
         }
+        return static_cast<notification_port *>(handler.slot.component)
+            ->operation_notify(current, handler.slot)
+            .transform_error(
+                [](capability_error)
+                {
+                    return kernel_error::TRY_AGAIN;
+                }
+            )
+            .transform(
+                [&]()
+                {
+                    handler.state = irq_state::DISABLED;
+                }
+            );
     }
 
-    kernel_result interrupt_manager::enable_interrupt(a9n::word irq_number)
+    void interrupt_manager::deliver_interrupt(irq_notification_handler &handler)
     {
-        DEBUG_LOG("Enabling interrupt [ %llu ] ...\n", irq_number);
-        return a9n::hal::enable_interrupt(irq_number).transform_error(convert_hal_to_kernel_error);
+        const bool armed = handler.state == irq_state::ENABLED;
+        handler.state    = irq_state::PENDING;
+        if (!armed)
+        {
+            return;
+        }
+        current_process_manager().and_then(
+            [&](process_manager *manager) -> kernel_result
+            {
+                return manager->retrieve_current_process().and_then(
+                    [&](process *current)
+                    {
+                        return notify_interrupt(handler, *current);
+                    }
+                );
+            }
+        );
     }
 
-    kernel_result interrupt_manager::disable_interrupt(a9n::word irq_number)
+    kernel_result
+        interrupt_manager::enable_interrupt(irq_notification_handler &handler, process &current)
     {
-        DEBUG_LOG("Disabling interrupt [ %llu ] ...\n", irq_number);
-        return a9n::hal::disable_interrupt(irq_number).transform_error(convert_hal_to_kernel_error);
+        if (handler.slot.type != capability_type::NOTIFICATION_PORT || !handler.slot.component)
+        {
+            return kernel_error::ILLEGAL_ARGUMENT;
+        }
+        if (handler.state == irq_state::PENDING)
+        {
+            return notify_interrupt(handler, current);
+        }
+        return hal::mask_interrupt(handler.owner.irq_number, handler.target_cpu, false)
+            .transform_error(convert_hal_to_kernel_error)
+            .transform([&]() { handler.state = irq_state::ENABLED; });
     }
 
-    kernel_result interrupt_manager::enable_interrupt_all(void)
+    kernel_result interrupt_manager::disable_interrupt(irq_notification_handler &handler)
     {
-        a9n::kernel::utility::logger::printk("Enabling all interrupts ...\n");
-        return a9n::hal::enable_interrupt_all().transform_error(convert_hal_to_kernel_error);
+        handler.state = irq_state::DISABLED;
+        return {};
     }
 
-    kernel_result interrupt_manager::disable_interrupt_all(void)
+    kernel_result interrupt_manager::revoke_interrupt(irq_notification_handler &handler)
     {
-        a9n::kernel::utility::logger::printk("Disabling all interrupts ...\n");
-        return a9n::hal::disable_interrupt_all().transform_error(convert_hal_to_kernel_error);
+        auto convert_error = [](hal::hal_error error)
+        {
+            if (error == hal::hal_error::TRY_AGAIN)
+            {
+                return kernel_error::TRY_AGAIN;
+            }
+            return convert_hal_to_kernel_error(error);
+        };
+        auto remove_notification = [&]()
+        {
+            return handler.slot.try_remove_and_init();
+        };
+        handler.state = irq_state::CLOSING;
+        return hal::unbind_interrupt(handler.owner.irq_number, handler.target_cpu)
+            .transform_error(convert_error)
+            .and_then(remove_notification);
     }
 
     kernel_result interrupt_manager::ack_interrupt(void)
@@ -110,87 +170,16 @@ namespace a9n::kernel
         interrupt_manager_core.ack_interrupt();
     }
 
-    extern "C" void handle_interrupt(a9n::word irq_number)
+    extern "C" void handle_interrupt(a9n::word irq_number, a9n::word receiving_cpu)
     {
-        lock_guard guard(giant_lock);
-        current_process_manager()
-            .and_then(
-                [&](process_manager *manager) -> kernel_result
-                {
-                    return irq_number_to_irq_notification_handler(irq_number)
-                        .and_then(
-                            [&](liba9n::not_null<irq_notification_handler> handler) -> kernel_result
-                            {
-                                if (handler->slot.type == capability_type::NONE)
-                                {
-                                    DEBUG_LOG("No handler for IRQ number %04llu", handler->irq_number);
-                                    return kernel_error::TRY_AGAIN;
-                                }
-
-                                if ((handler->slot.type != capability_type::NOTIFICATION_PORT)
-                                    || !(handler->slot.component)) [[unlikely]]
-                                {
-                                    DEBUG_LOG(
-                                        "Invalid handler type for IRQ_number %llu",
-                                        handler->irq_number
-                                    );
-                                    return kernel_error::TRY_AGAIN;
-                                }
-
-                                return manager->retrieve_current_process().and_then(
-                                    [&handler](process *current_process) -> kernel_result
-                                    {
-                                        auto &port = reinterpret_cast<notification_port &>(
-                                            *(handler->slot.component)
-                                        );
-
-                                        return port
-                                            .operation_notify(*current_process, handler->slot)
-                                            .transform_error(
-                                                [&handler](capability_error e) -> kernel_error
-                                                {
-                                                    return kernel_error::TRY_AGAIN;
-                                                }
-                                            );
-                                    }
-                                );
-                            }
-                        );
-                }
-            )
-            .or_else(
-                [irq_number](kernel_error e) -> kernel_result
-                {
-                    DEBUG_LOG("error : %s", a9n::kernel::kernel_error_to_string(e));
-                    return e;
-                }
-            );
-
-        // Every delivered external IRQ must be completed, even when lookup or
-        // notification delivery failed. Mask the source before EOI so a level
-        // interrupt cannot retrigger before its driver has handled the device.
-        interrupt_manager_core.disable_interrupt(irq_number)
-            .or_else(
-                [irq_number](kernel_error e) -> kernel_result
-                {
-                    DEBUG_LOG("IRQ %llu mask failed: %s", irq_number, kernel_error_to_string(e));
-                    return e;
-                }
-            );
-        // Do not chain this with and_then: a masking error must not skip EOI.
-        interrupt_manager_core.ack_interrupt().or_else(
-            [irq_number](kernel_error e) -> kernel_result
-            {
-                DEBUG_LOG("IRQ %llu EOI failed: %s", irq_number, kernel_error_to_string(e));
-                return e;
-            }
-        );
+        // HAL serializes Native entry and notification under giant_lock.
+        dispatch_irq(irq_number, receiving_cpu);
     }
 
     extern "C" void handle_ipi_reschedule(void)
     {
         lock_guard guard(giant_lock);
-        auto       result = current_process_manager().and_then(
+        auto result = current_process_manager().and_then(
             [](process_manager *manager) -> kernel_result
             {
                 return manager->retrieve_current_process().and_then(

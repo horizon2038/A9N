@@ -7,6 +7,8 @@
 
 namespace a9n::hal
 {
+    using remote_operation = hal_result (*)(void *);
+
     liba9n::result<a9n::word, hal_error> current_core_number();
     a9n::word                            core_count(void);
 

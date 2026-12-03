@@ -138,7 +138,7 @@ Device FrameのCache属性やMemory TypeはGeneric Slotに含まれない．必�
 
 残容量は，Alignment後のWatermarkに`unit_size * count`を加えたEnd Addressで検査する．領域に収まらない場合は`ILLEGAL_OPERATION`，`count = 0`の場合は`INVALID_ARGUMENT`となる．
 
-Genericの`revoke()`はWatermarkをBase Addressへ戻す．派生ObjectのMemoryはClearせず，残っているSlotも無効化しない．Revoke後に同じ領域を再割当てすると，古いCapabilityと新しいObjectが同じMemoryを参照し得る．ユーザ空間は，全Childと全Siblingを無効にしてからGenericをRevokeする必要がある．
+NodeのREVOKEは派生Slotを回収してからGenericの`revoke()`を呼ぶ．GenericはChildが残る場合にWatermarkのResetを拒否し，ChildがなくなってからBase Addressへ戻す．派生ObjectのMemory自体はClearしない．子孫IRQの解放が`TRY_AGAIN`を返した場合，Watermarkを戻さず，再試行用のSlotを維持する．UserはDeviceを停止し，回収中の資源を再使用しないよう同期する必要がある．
 
 == Error Summary
 

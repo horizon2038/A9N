@@ -1,4 +1,6 @@
 #include <hal/interface/interrupt.hpp>
+#include <kernel/process/lock.hpp>
+#include <kernel/process/remote_call.hpp>
 
 #include <hal/hal_result.hpp>
 #include <hal/x86_64/interrupt/interrupt.hpp>
@@ -141,11 +143,25 @@ namespace a9n::hal::x86_64
                 ack_interrupt();
                 break;
 
-            default :
-                auto kernel_irq_number = irq_number - liba9n::enum_cast(reserved_irq::IO_BASE);
-                interrupt_dispatcher(kernel_irq_number);
-
+            case reserved_irq::IPI_REMOTE_CALL :
+                kernel::service_remote_call();
+                ack_interrupt();
                 break;
+
+            default :
+            {
+                kernel::lock_guard guard(kernel::giant_lock);
+                current_core_number().and_then([&](a9n::word cpu) -> hal_result
+                {
+                    dispatch_irq(irq_number, cpu);
+                    return {};
+                }).or_else([](hal_error error) -> hal_result
+                {
+                    ack_interrupt();
+                    return error;
+                });
+                break;
+            }
         }
     }
 
@@ -551,35 +567,17 @@ namespace a9n::hal
         return {};
     }
 
-    // enable/disable irq
-    hal_result enable_interrupt(a9n::word irq_number)
+    hal_result mask_interrupt_all(bool masked)
     {
-        if (irq_number >= 256)
+        if (masked)
         {
-            return hal_error::ILLEGAL_ARGUMENT;
+            asm volatile("cli" ::: "memory");
         }
-
-        return x86_64::io_apic_core.enable_interrupt(irq_number);
-    }
-
-    hal_result disable_interrupt(a9n::word irq_number)
-    {
-        if (irq_number >= 256)
+        else
         {
-            return hal_error::ILLEGAL_ARGUMENT;
+            asm volatile("sti" ::: "memory");
         }
-
-        return x86_64::io_apic_core.disable_interrupt(irq_number);
-    }
-
-    hal_result enable_interrupt_all(void)
-    {
-        return x86_64::io_apic_core.enable_interrupt_all();
-    }
-
-    hal_result disable_interrupt_all(void)
-    {
-        return x86_64::io_apic_core.disable_interrupt_all();
+        return {};
     }
 
     // notify
@@ -595,6 +593,10 @@ namespace a9n::hal
                 == static_cast<uint8_t>(ipi_type::RESCHEDULE) + 1
             && static_cast<uint16_t>(x86_64::reserved_irq::IPI_INVALIDATE_TLB)
                    == static_cast<uint16_t>(x86_64::reserved_irq::IPI_RESCHEDULE) + 1
+            && static_cast<uint8_t>(ipi_type::REMOTE_CALL)
+                   == static_cast<uint8_t>(ipi_type::RESCHEDULE) + 2
+            && static_cast<uint16_t>(x86_64::reserved_irq::IPI_REMOTE_CALL)
+                   == static_cast<uint16_t>(x86_64::reserved_irq::IPI_RESCHEDULE) + 2
         );
 
         auto raw_type = static_cast<uint8_t>(type);

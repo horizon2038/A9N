@@ -46,7 +46,7 @@
 
 #entry([Direct Schedule], [IPCの通信相手を通常のSchedulingを介さずに選択する経路である．Ready Queueに通信相手より高いPriorityのProcessが存在する場合は，通常のSchedulingへ戻る．])
 
-#entry([Giant Lock], [Kernel Entry全体を一つのLockで直列化するSMP構成である．A9NのSMP BuildはKernel Call，Interrupt，Timer，IPI，Fault Handlerの先頭で共通Lockを取得する．])
+#entry([Giant Lock], [Kernel Objectを操作するEntryを一つのLockで直列化するSMP構成である．A9NのSMP BuildはKernel Call，Interrupt，Timer，Reschedule IPI，Fault Handlerで共通Lockを取得する．同期Remote Callの受信はLockを取得せず，限定されたCallbackだけを実行する．])
 
 #entry([Descriptor Payload], [Capability Descriptorの下位$W - 8$ bitである．各Capability NodeのNode Indexを上位側から順に配置する．])
 

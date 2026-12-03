@@ -17,6 +17,7 @@ namespace a9n::kernel
         FATAL,
 
         DEBUG_UNIMPLEMENTED,
+        TRY_AGAIN,
     };
 
     using capability_result = liba9n::result<void, capability_error>;
@@ -45,6 +46,9 @@ namespace a9n::kernel
 
             case capability_error::DEBUG_UNIMPLEMENTED :
                 return "DEBUG_UNIMPLEMENTED";
+
+            case capability_error::TRY_AGAIN :
+                return "TRY AGAIN";
 
             default :
                 return "ERROR NOT FOUND";

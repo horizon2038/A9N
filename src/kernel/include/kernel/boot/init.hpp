@@ -5,10 +5,6 @@
 #include <kernel/kernel_result.hpp>
 #include <kernel/types.hpp>
 
-#define KERNEL_MAJOR_VERSION 0
-#define KERNEL_MINOR_VERSION 1
-#define KERNEL_PATCH_VERSION 0
-
 namespace a9n::kernel
 {
     inline constexpr a9n::word INITIAL_PROCESS_ROOT_NODE_COUNT  = 256;

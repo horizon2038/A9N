@@ -2,6 +2,7 @@
 set -eu
 a9n_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 test_dir=$(mktemp -d)
+trap 'rm -r "$test_dir"' EXIT HUP INT TERM
 compiler=${CXX:-clang++}
 case $(uname -s) in
     Darwin) strip_flag=-Wl,-dead_strip ;;
@@ -25,4 +26,3 @@ for smp in 0 1; do
         "$strip_flag" -o "$test_dir/timer-irq-$smp"
     "$test_dir/timer-irq-$smp"
 done
-printf 'Host test binaries: %s\n' "$test_dir"

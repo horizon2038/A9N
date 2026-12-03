@@ -20,16 +20,6 @@ namespace a9n::hal::x86_64
     extern "C" void do_irq_from_kernel(uint16_t irq_number, uint64_t error_code);
     extern "C" void do_irq_from_user(uint16_t irq_number, uint64_t error_code);
 
-    inline void _enable_interrupt_all(void)
-    {
-        asm volatile("sti" : : : "memory");
-    }
-
-    inline void _disable_interrupt_all(void)
-    {
-        asm volatile("cli" : : : "memory");
-    }
-
     [[noreturn]] inline void restore_kernel_context(void)
     {
         asm volatile(
@@ -124,6 +114,7 @@ namespace a9n::hal::x86_64
     }
 
     hal_result init_idt_handler(void);
+    void dispatch_irq(a9n::word receive, a9n::word cpu);
     hal_result register_idt_handler(a9n::word irq_number, a9n::hal::interrupt_handler target_handler);
 
     enum class ipi_destination_shorthand : uint8_t
@@ -284,9 +275,11 @@ namespace a9n::hal::x86_64
     enum class reserved_irq : uint16_t
     {
         IO_BASE            = 0x30,
-        IPI_HALT           = kernel::SMP_ENABLED ? 0xF0 : 0x48,
-        IPI_RESCHEDULE     = kernel::SMP_ENABLED ? 0xF1 : 0x49,
-        IPI_INVALIDATE_TLB = kernel::SMP_ENABLED ? 0xF2 : 0x4A,
+        // Keep reserved vectors identical in SMP and UP builds.
+        IPI_HALT           = 0xF0,
+        IPI_RESCHEDULE     = 0xF1,
+        IPI_INVALIDATE_TLB = 0xF2,
+        IPI_REMOTE_CALL    = 0xF3,
 
         CONSOLE_1          = IO_BASE + 3,
         CONSOLE_0          = IO_BASE + 4,

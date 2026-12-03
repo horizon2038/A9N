@@ -1,5 +1,6 @@
 #include <kernel/process/lock.hpp>
 #include <kernel/process/reclamation.hpp>
+#include <kernel/process/remote_call.hpp>
 
 #include <hal/interface/lock.hpp>
 
@@ -15,6 +16,7 @@ namespace a9n::kernel
                 // Only giant-lock waiters may retire their current context.
                 if (static_cast<const void *>(this) == static_cast<const void *>(&giant_lock))
                 {
+                    service_remote_call();
                     service_pending_stop_request(entry);
                 }
             }

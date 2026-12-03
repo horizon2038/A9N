@@ -1,10 +1,12 @@
 #ifndef HAL_x86_64_APIC_HPP
 #define HAL_x86_64_APIC_HPP
 
+#include <kernel/interrupt/interrupt.hpp>
 #include <kernel/types.hpp>
 
 #include <hal/hal_result.hpp>
 #include <hal/x86_64/platform/acpi.hpp>
+#include <liba9n/common/not_null.hpp>
 
 namespace a9n::hal::x86_64
 {
@@ -20,6 +22,8 @@ namespace a9n::hal::x86_64
         inline constexpr uint32_t LOGICAL_DESITINATION    = 0x0D0;
         inline constexpr uint32_t DESTINATION_FORMAT      = 0x0E0;
         inline constexpr uint32_t SPURIOUS_INTERRUPT      = 0x0F0;
+        inline constexpr uint32_t IN_SERVICE              = 0x100;
+        inline constexpr uint32_t INTERRUPT_REQUEST       = 0x200;
         inline constexpr uint32_t ICR_LOW                 = 0x300;
         inline constexpr uint32_t ICR_HIGH                = 0x310;
         inline constexpr uint32_t LVT_TIMER               = 0x320;
@@ -59,44 +63,35 @@ namespace a9n::hal::x86_64
         inline constexpr uint8_t REDIRECTION_TABLE    = 0x10;
     }
 
-    struct interrupt_source_override
-    {
-        bool     valid { false };
-        uint8_t  irq_source { 0 };
-        uint32_t global_system_interrupt { 0 };
-        uint16_t flags { 0 };
-    };
-
     class io_apic
     {
       public:
-        hal_result init(madt *madt_base);
-
-        hal_result disable_interrupt(uint8_t irq_number);
-        hal_result enable_interrupt(uint8_t irq_number);
-
-        hal_result disable_interrupt_all();
-        hal_result enable_interrupt_all();
+        hal_result init(const madt_io_apic &entry);
+        bool       owns(a9n::word gsi) const;
+        hal_result route(
+            a9n::word                 gsi,
+            uint8_t                   vector,
+            uint8_t                   destination,
+            a9n::kernel::irq_trigger  trigger,
+            a9n::kernel::irq_polarity polarity
+        );
+        hal_result                      mask(a9n::word gsi, bool masked);
+        liba9n::result<bool, hal_error> delivery_pending(a9n::word gsi);
+        liba9n::result<uint32_t, hal_error> input_configuration(a9n::word gsi);
 
         liba9n::result<uint32_t, hal_error> read(uint32_t io_apic_register);
         hal_result                          write(uint32_t io_apic_register, uint32_t value);
 
       private:
-        uint8_t                   id;
-        uint32_t                  base_address;
-        uint32_t                  global_interrupt_base;
-        interrupt_source_override interrupt_source_overrides[16];
+        uint32_t base_address;
+        uint32_t global_interrupt_base;
+        uint32_t redirection_count { 0 };
 
         volatile uint32_t *register_select;
         volatile uint32_t *window;
 
-        hal_result configure_from_madt(madt *madt_base);
         hal_result configure_registers();
         hal_result configure_entry(uint8_t irq_number, uint64_t entry);
-        // resolve global system interrupt and flags for the given irq number
-        uint32_t   resolve_global_system_interrupt(uint8_t irq_number) const;
-        uint16_t   resolve_interrupt_flags(uint8_t irq_number) const;
-        hal_result configure_irq(uint8_t irq_number, bool mask);
 
         enum DELIVERY_MODE : uint8_t
         {
@@ -158,6 +153,9 @@ namespace a9n::hal::x86_64
         }
     };
 
+    hal_result                                           initialize_io_apics(madt *table);
+    liba9n::result<liba9n::not_null<io_apic>, hal_error> find_io_apic(a9n::word gsi);
+
     class local_apic
     {
       public:
@@ -174,7 +172,6 @@ namespace a9n::hal::x86_64
     };
 
     // WARN: global
-    inline io_apic    io_apic_core {};
     inline local_apic local_apic_core {};
 
 }

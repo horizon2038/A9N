@@ -288,12 +288,9 @@ operation type:
 
 動作:
 
-- targetがself componentと同一なら`revoke(self)`を呼ぶ．
-- それ以外はchild削除を試みた後，`slot->component->revoke(*slot)`を呼ぶ．
-
-実装注意:
-
-- child削除ループ条件が`start_slot->depth < slot->depth`であり，通常の子孫（深さ増加）には一致しないため，意図した再帰削除にならない可能性がある．
+- COPY/MINT Aliasのグループに続く子孫を回収してから，対象の`revoke()`を呼ぶ．対象Slot自体は保持する．
+- 回収が一時的に未完了なら`TRY_AGAIN`を返し，再試行に必要なSlotと所有権を保持する．親Node／Generic経由でも伝播する．
+- 既に回収した子孫は元に戻さない．Userlandが後で同じ操作を再試行する．
 
 #### REMOVE
 
@@ -301,12 +298,12 @@ operation type:
 
 検証:
 
-- 呼び出し元node slotの事前検証は`!(READ) && !(WRITE)`であり，READのみ/WRITEのみでも通過する．
-- 実際の削除対象slot側では`READ|WRITE`両方を要求する．
+- 呼び出し元node slotに`READ|WRITE`必須．削除対象Slot自身の権限は回収権限として使用しない．
 
 動作:
 
 - `target_slot->try_remove_and_init()`を実行する．
+- 別AliasがあればSlotだけを削除する．最後のAliasでは`revoke()`の完了後に削除する．未完了ならSlotを残し，`TRY_AGAIN`を返す．
 
 ### 4.2 GENERIC (`generic`)
 
@@ -562,14 +559,29 @@ operation type:
 
 `MAKE_PORT`引数:
 
-- `MR2` : irq number
-- `MR3` : target node descriptor
-- `MR4` : target node index
+- `MR2` : logical IRQ resource number
+- `MR3` : logical CPU
+- `MR4` : trigger（Keep = 0，Edge = 1，Level = 2）
+- `MR5` : polarity（Keep = 0，High = 1，Low = 2）
+- `MR6` : target node descriptor
+- `MR7` : target node index
+
+成功時に経路情報の戻り値はない．`MR8`は引数に含まない．
 
 動作:
 
-- target slotが空であることを確認し，`INTERRUPT_PORT` capabilityを生成する
-- 同一IRQが既に`used`なら`ILLEGAL_OPERATION`
+- selfに`WRITE`が必要
+- target slotが空であることを確認し，論理資源と必要なNative受信資源を確保して`INTERRUPT_PORT`を生成する．初回ACKまで論理通知は開始しない
+- 共有入力は全CPUで，CPU固有入力は対象CPU内で重複確保を拒否する
+- TriggerとPolarityのKeepは独立して既存属性を維持する．不適用・固定設定との不一致・不正な値は拒否する
+- scopeとNative対応はHALの資源定義で解決する．使用中・回収待ちの資源や管理レコード不足は`TRY_AGAIN = 7`，不正・未対応の指定は`INVALID_ARGUMENT`を返す
+- 配送CPUはPort存続中に変更しない．MSI Address / Dataの構成とDevice設定はUser側で行う
+
+PC99の固定規約では，通常の論理IRQはIOAPICのGSIに対応する．ISA IRQのISO変換はUser側の責務である．MSI用論理資源は`(1 << 32) + vector`（`vector = 0x30..0xef`）でCPUごとに独立する．Native vectorは差分から，物理APIC IDは既存の起動情報`arch_info[16] = CPU数`，`arch_info[17 + logical CPU] = APIC ID`からPlatform Driverが求める．`WORD_MAX`はKernel APIでは未定義であり，Nanami内だけの空きMSI論理資源選択要求である．IOAPICの共有レジスタはHALだけが操作し，PCI/MSI設定はUser Driverだけが操作する．
+
+AArch64 GICv2 Backendでは，定義済みのPPI/SPIはINTIDと同じ番号を論理資源とする．SGIとKernel Timerは予約済みである．入力PolarityはActive High固定であり，Active Lowは未対応として拒否する．
+
+現PC99 Backendは8-bit physical APIC ID（0..254）へ直接配送できるCPUを受け付ける．x2APICやInterrupt Remappingの追加は含まない．現GICv2 Backendの公開INTID範囲は従来どおり256未満である．
 
 ### 4.10 INTERRUPT_PORT (`interrupt_port`)
 
@@ -578,7 +590,9 @@ operation type:
 - `1` : `BIND_NOTIFICATION_PORT`
 - `2` : `UNBIND_NOTIFICATION_PORT`
 - `3` : `ACK`
-- `4` : `GET_IRQ_NUMBER`
+- `4` : `GET_INFO`（旧`GET_IRQ_NUMBER`を置換）
+
+Bind・Unbind・ACKにはselfの`WRITE`が，GET_INFOにはselfの`READ`が必要．
 
 #### BIND_NOTIFICATION_PORT
 
@@ -587,21 +601,38 @@ operation type:
 動作:
 
 - descriptorが`NOTIFICATION_PORT`であることを確認
+- bind先にも`WRITE`が必要
 - IRQ handler slotへcopyしてbindする
 
 #### UNBIND_NOTIFICATION_PORT
 
 - 引数なし
-- bind済みslotを`try_remove_and_init()`する
+- 論理配送を閉じてbind済みslotを`try_remove_and_init()`する．IRQ所有権は維持し，再接続後はACKで再開する
 
 #### ACK
 
 - 引数なし
-- 対応IRQを`interrupt_manager.enable_interrupt()`で再有効化する
+- Portの管理記録に保留通知があれば再通知し，なければ`hal::mask_interrupt(irq, target_cpu, false)`で対応IRQをUnmaskする
+- 呼出しCPUには依存しない．HALのMask／Unmask操作の成功は適用完了を意味する．PPIなどCPU固有の操作は同期Remote Callで対象CPUに適用する．共有レジスタだけで操作可能なIRQは転送しない
+- `hal::mask_interrupt(irq, target_cpu, true)`は入力をMaskする．MSI発生源の制御はUser Driverが行う．`hal::mask_interrupt_all(masked)`は現在CPU全体の割り込み許可・禁止を操作し，IRQ Portとは別の契約である
 
-#### GET_IRQ_NUMBER
+#### GET_INFO
 
-- 戻り値 `MR2` : irq number
+- 引数なし．NotificationへのBind前でも使用できる
+- `MR2` : logical IRQ resource number
+- `MR3` : logical CPU
+- `MR4` : requested trigger（Keep = 0，Edge = 1，Level = 2）
+- `MR5` : requested polarity（Keep = 0，High = 1，Low = 2）
+- IRQ管理記録の有効性を検査し，経路情報だけを返す．Mask・Pending・ACK状態は変更しない
+- MSI Address / Dataの生成やDevice設定はUser側の責任とし，このOperationでは行わない
+
+NodeのREVOKEと最後のAliasのREMOVEは，既存の`interrupt_port::revoke()`で処理する．まず論理配送を閉じ，HALの結合解除とNotification参照の削除を試みる．未完了なら`TRY_AGAIN`を返し，IRQ所有権と全Aliasのレコード参照を保持する．解放途中のPortは別AliasからもACKや再Bindで再開できない．完了後に全Aliasを無効化してから管理レコードを解放する．残った無効なSlotのREMOVEやCOPY/MOVEによって，再利用後のレコードを操作する権限は復活しない．
+
+回収待ちリストやTimer/IPI／割り当て時の自動再試行は持たない．Userlandがデバイスを停止し，同じREVOKE／REMOVEを後で再試行する．再試行しなければ資源は保持される．親NodeやRegionの回収も未完了を伝播し，無関係な管理レコードは解放しない．Notificationの付け直しには既存のUNBIND/BIND/ACKを使用する．MAKE_PORTは失敗し得る検証とHALの確保を済ませてから，失敗しないSlot設定と公開を行う．
+
+MSI DriverはRevoke前にDeviceの発生源を停止し，発行済みMessageをDrainする．現PC99 Backendには送信停止・排出の証明を受け取る経路がないため，解放したMSIのNative受信資源は初回ACKの有無に関わらず再起動まで隔離する．通常の入力IRQも同じ隔離済みvectorを再利用できない．この隔離はUserlandからの再試行によって解除されない．
+
+同期Remote Callはgiant lockで発行を直列化し，受信CPUはlockを取らずNative操作だけを実行する．lock待ち中も要求を処理する．要求・完了はrelease/acquireで公開し，遅延IPIは処理済み要求を再実行しない．IPCの非競合lock取得経路は変更しない．
 
 ### 4.11 IO_PORT (`io_port_capability`)
 

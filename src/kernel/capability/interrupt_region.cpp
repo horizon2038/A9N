@@ -12,12 +12,6 @@ namespace a9n::kernel
 {
     namespace
     {
-        inline constexpr capability_error
-            convert_hal_to_capability_error([[maybe_unused]] a9n::hal::hal_error e)
-        {
-            return capability_error::FATAL;
-        }
-
         inline constexpr capability_error convert_lookup_error(capability_lookup_error e)
         {
             return capability_error::INVALID_DESCRIPTOR;
@@ -90,62 +84,61 @@ namespace a9n::kernel
         {
             return capability_error::PERMISSION_DENIED;
         }
-        return with_message_registers<TARGET_NODE, TARGET_NODE_INDEX, IRQ_NUMBER>(
-            owner,
-            [&](a9n::word node_descriptor, a9n::word index, a9n::word irq) -> capability_result
+        auto allocation_error = [](kernel_error error)
+        {
+            if (error == kernel_error::TRY_AGAIN)
             {
-                return get_empty_capability_slot_by_descriptor_and_index(owner, node_descriptor, index)
-                    .transform_error(convert_lookup_error)
-                    .and_then(
-                        [&](capability_slot *target_slot) -> capability_result
-                        {
-                            auto handler_result = irq_number_to_irq_notification_handler(irq);
-
-                            if (!handler_result)
-                            {
-                                return capability_error::INVALID_ARGUMENT;
-                            }
-
-                            auto &handler = handler_result.unwrap();
-                            if (handler->used)
-                            {
-                                return capability_error::ILLEGAL_OPERATION;
-                            }
-                            handler->used = true;
-
-                            DEBUG_LOG("Make Interrupt Port for IRQ: %04llu\n", irq);
-
-                            return try_configure_interrupt_port_slot(
-                                       *target_slot,
-                                       interrupt_port_core,
-                                       handler->irq_number,
-                                       0
-                            )
-                                .transform_error(convert_kernel_to_capability_error)
-                                .and_then([&]() -> capability_result
-                                {
-                                    self.insert_child(*target_slot);
-                                    return {};
-                                });
-                        }
-                    );
+                return capability_error::TRY_AGAIN;
             }
+            if (error == kernel_error::ILLEGAL_ARGUMENT)
+            {
+                return capability_error::INVALID_ARGUMENT;
+            }
+            return capability_error::FATAL;
+        };
+        auto make_port =
+            [&](a9n::word irq,
+                a9n::word cpu,
+                a9n::word trigger,
+                a9n::word polarity,
+                a9n::word node,
+                a9n::word index) -> capability_result
+        {
+            if (trigger > static_cast<a9n::word>(irq_trigger::LEVEL)
+                || polarity > static_cast<a9n::word>(irq_polarity::ACTIVE_LOW))
+            {
+                return capability_error::INVALID_ARGUMENT;
+            }
+            auto allocate_port = [&](capability_slot *target) -> capability_result
+            {
+                auto configure_port = [&](a9n::word id) -> capability_result
+                {
+                    configure_interrupt_port_slot(*target, interrupt_port_core, id);
+                    self.insert_child(*target);
+                    return {};
+                };
+                return allocate_irq_record(
+                           irq,
+                           cpu,
+                           static_cast<irq_trigger>(trigger),
+                           static_cast<irq_polarity>(polarity)
+                )
+                    .transform_error(allocation_error)
+                    .and_then(configure_port);
+            };
+            return get_empty_capability_slot_by_descriptor_and_index(owner, node, index)
+                .transform_error(convert_lookup_error)
+                .and_then(allocate_port);
+        };
+        return with_message_registers<IRQ_NUMBER, CPU_NUMBER, TRIGGER, POLARITY, TARGET_NODE, TARGET_NODE_INDEX>(
+            owner,
+            make_port
         );
     }
 
     capability_result interrupt_region::revoke(capability_slot &self)
     {
-        for (auto &handler : irq_notification_handlers)
-        {
-            DEBUG_LOG("Revoke IRQ Handler for IRQ: %04llu\n", handler.irq_number);
-            handler.used = false;
-            auto result  = handler.slot.try_remove_and_init();
-            if (!result)
-            {
-                return result.transform_error(convert_kernel_to_capability_error);
-            }
-        }
-
+        // The Node layer revokes the generated Ports before this callback.
         return {};
     }
 }

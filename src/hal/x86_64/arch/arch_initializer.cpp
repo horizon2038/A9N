@@ -99,7 +99,19 @@ namespace a9n::hal::x86_64
                     );
                 }
             )
-            .and_then(unmap_lower_memory_mapping);
+            .and_then(unmap_lower_memory_mapping)
+            .transform([&]()
+            {
+                // PC99 startup convention: runtime logical CPU -> physical APIC ID.
+                constexpr a9n::word CPU_TARGET_COUNT = 16;
+                constexpr a9n::word CPU_TARGET_FIRST = CPU_TARGET_COUNT + 1;
+                static_assert(CPU_TARGET_FIRST + kernel::CPU_COUNT_MAX <= kernel::ARCH_INFO_MAX);
+                arch_info[CPU_TARGET_COUNT] = a9n::hal::core_count();
+                for (a9n::word cpu = 0; cpu < arch_info[CPU_TARGET_COUNT]; ++cpu)
+                {
+                    arch_info[CPU_TARGET_FIRST + cpu] = arch_cpu_local_variables[cpu].local_apic_id;
+                }
+            });
     }
 
     extern "C"
@@ -186,7 +198,7 @@ namespace a9n::hal::x86_64
                 [](madt *madt_base) -> hal_result
                 {
                     logger::printh("Initializing IO APIC ...\n");
-                    return io_apic_core.init(madt_base);
+                    return initialize_io_apics(madt_base);
                 }
             )
             .and_then(

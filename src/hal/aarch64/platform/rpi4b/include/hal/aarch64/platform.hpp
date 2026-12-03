@@ -4,6 +4,7 @@
 #include <hal/aarch64/arch/cpu.hpp>
 #include <hal/hal_result.hpp>
 #include <kernel/types.hpp>
+#include <kernel/interrupt/interrupt.hpp>
 
 namespace a9n::hal::aarch64::platform
 {
@@ -18,6 +19,10 @@ namespace a9n::hal::aarch64::platform
     hal_result init_current_core_interrupt_controller();
     hal_result enable_irq(a9n::word irq_number);
     hal_result disable_irq(a9n::word irq_number);
+    bool irq_route_available(a9n::word irq_number, a9n::word cpu);
+    hal_result configure_irq_route(a9n::word irq_number, a9n::word cpu,
+                                   kernel::irq_trigger trigger, kernel::irq_polarity polarity);
+    hal_result quiesce_irq(a9n::word irq_number);
     a9n::word  acknowledge_irq();
     void       end_of_interrupt(a9n::word irq_number);
     hal_result send_sgi(a9n::word sgi, a9n::word core_number);

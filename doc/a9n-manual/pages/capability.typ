@@ -466,7 +466,9 @@ Depthを32のままにすると探索は$"Node"_1$で止まらず，後続のInd
 
 `REMOVE`は対象Slotを空に戻す．同じObjectを参照するSiblingが残っている場合は，対象SlotだけをDependency列から外す．最後のSiblingを削除する場合は，Object固有の`revoke()`を呼んだ後でSlotを初期化する．
 
-`REVOKE`が行う処理はObjectごとに異なる．GenericはWatermarkをBase Addressへ戻す．Process Control BlockはProcessを停止して内部参照を外す．Interrupt PortはIRQ Bindingを解除する．Page Table，Frame，IPC Port，Notification Port，I/O Portには，限定的な処理や空の`revoke()`が残る．対象Revisionは，参照整合性を維持したままObject用Memoryを再利用する手順を定めていない．
+Objectの解放が未完了なら`TRY_AGAIN`を返し，そのSlotと再試行の権限を保持する．UserがREVOKEまたは最後のAliasのREMOVEを再試行する．Kernelが自動的に再試行することはない．それまでに削除した子孫は復元しない．
+
+`REVOKE`が行う処理はObjectごとに異なる．GenericはChildの回収後にWatermarkをBase Addressへ戻す．Process Control BlockはProcessを停止して内部参照を外す．Interrupt PortはIRQ Bindingを解除する．Page Table，Frame，IPC Port，Notification Port，I/O Portには，限定的な処理や空の`revoke()`が残る．Capabilityの回収はDeviceのDMA停止やUser Mappingの利用停止を代行しない．Memoryの再利用前に必要なDevice停止とUser-level同期はResource Managerが行う．
 
 == Common Result
 
@@ -487,15 +489,16 @@ Capability Callは，共通Resultを`MR0`と`MR1`へ返す．操作固有のResu
   [`4`], [`INVALID_ARGUMENT`], [Count，Index，Range，Address，Sizeのいずれかが受理されない．],
   [`5`], [`FATAL`], [HAL ErrorまたはKernel内部整合性Errorが発生した．],
   [`6`], [`DEBUG_UNIMPLEMENTED`], [宣言済みの操作またはTypeが実装されていない．],
+  [`7`], [`TRY_AGAIN`], [IRQ資源が使用中，管理レコード不足，または解放未完了．解放時は権限を保持し，Userが操作を再試行する．],
 )
 
-`FATAL`からユーザ空間で回復する方法は定義されていない．`convert_kernel_to_capability_error()`は，すべての`kernel_error`を`FATAL`へ変換する．
+`FATAL`からユーザ空間で回復する方法は定義されていない．汎用の`convert_kernel_to_capability_error()`はすべての`kernel_error`を`FATAL`へ変換するが，IRQ作成・解放と祖先Nodeの回収経路では`TRY_AGAIN`を明示的に保持する．
 
 == Concurrency and Lifetime
 
 SMP Buildでは，Kernel Call EntryがGiant Lockを取得するため，Capability Object，Capability Node，Dependency列に対するCapability CallはCore間で直列化される．SP BuildではGiant Lockが`null_lock`へCompile-time置換される．この直列化は，操作途中のErrorをRollbackして複数Fieldの更新をAtomicにするものではなく，CapabilityのLifetime規則も変更しない．
 
-Capability SlotのLifetimeは，Slotを所有するNode，またはProcess内部SlotのLifetimeに従う．Capability Object用のMemoryはGenericから単調増加で割り当てられ，`REMOVE`を行っても個別には返却されない．GenericをRevokeするとWatermarkが初期値に戻るため，派生Capabilityが残ったまま再割当てを行うとAliasが生じ得る．
+Capability SlotのLifetimeは，Slotを所有するNode，またはProcess内部SlotのLifetimeに従う．Capability Object用のMemoryはGenericから単調増加で割り当てられ，`REMOVE`を行っても個別には返却されない．GenericのWatermarkを初期値へ戻す前に派生Capabilityを回収し，未完了ならErrorを返す．User-level Resource Managerは，DeviceやProcessから当該MemoryへのAccessも停止してから再割当てする必要がある．
 
 == Reserved and Unavailable Types
 
