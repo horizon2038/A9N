@@ -403,36 +403,38 @@ namespace a9n::hal::x86_64
         icr_low |= (static_cast<uint32_t>(trigger_mode) & 0x01) << 15; // Trigger Mode
         icr_low |= (vector & 0xFF);                                    // Vector
 
-        return local_apic_core.write(local_apic_offset::ICR_HIGH, icr_high)
-            .and_then(
-                [=](void) -> hal_result
-                {
-                    return local_apic_core.write(local_apic_offset::ICR_LOW, icr_low);
-                }
-            )
-            .and_then(ipi_wait);
+        auto write_destination = [=](void) -> hal_result
+        {
+            return local_apic_core.write(local_apic_offset::ICR_HIGH, icr_high);
+        };
+        auto send_command = [=](void) -> hal_result
+        {
+            return local_apic_core.write(local_apic_offset::ICR_LOW, icr_low);
+        };
+
+        // Do not overwrite an outstanding command. Delivery does not imply remote completion.
+        return ipi_wait().and_then(write_destination).and_then(send_command);
     }
 
     hal_result ipi_wait(void)
     {
-        constexpr a9n::word TIMEOUT_MSEC = 100;
-        a9n::word           elapsed_msec = 0;
-
-        while ((local_apic_core.read(local_apic_offset::ICR_LOW).unwrap_or(static_cast<uint32_t>(0))
-                & (1 << 12))
-               != 0)
+        bool pending = true;
+        auto check_delivery = [&](uint32_t icr) -> hal_result
         {
-            auto result = acpi_pm_timer_core.wait(1000);
+            pending = (icr & local_apic_flag::ICR_DELIVERY_PENDING) != 0;
+            return {};
+        };
+
+        while (pending)
+        {
+            auto result = local_apic_core.read(local_apic_offset::ICR_LOW).and_then(check_delivery);
             if (!result)
             {
-                result.unwrap_error();
+                return result;
             }
-
-            elapsed_msec++;
-            if (elapsed_msec >= TIMEOUT_MSEC)
+            if (pending)
             {
-                a9n::kernel::utility::logger::error("IPI timeout");
-                return hal_error::TIMEOUT;
+                asm volatile("pause" ::: "memory");
             }
         }
 

@@ -39,7 +39,8 @@ namespace a9n::hal::x86_64
 
     namespace local_apic_flag
     {
-        inline constexpr uint32_t APIC_ENABLE = 1 << 11;
+        inline constexpr uint32_t APIC_ENABLE          = 1 << 11;
+        inline constexpr uint32_t ICR_DELIVERY_PENDING = 1 << 12;
     }
 
     // IO APIC

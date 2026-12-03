@@ -16,6 +16,7 @@ are unchanged; high-RAM Kernel objects require a CPU supporting 1-GiB pages.
 # IRQ routing (A9N 0.4.0)
 
 ```sh
+sh test/host/run-x86-ipi.sh
 SANITIZE=1 sh test/host/run-irq-routing.sh
 SANITIZE=1 sh test/host/run-external-irq.sh
 SANITIZE=1 sh test/host/run-timer-irq.sh
@@ -24,6 +25,15 @@ sh test/host/run-aarch64-irq-route.sh
 sh test/host/run-remote-call.sh
 SANITIZERS=thread sh test/host/run-remote-call.sh
 ```
+
+The x86 IPI suite executes the production send path with modeled LAPIC MMIO.
+It checks readiness before either ICR write, back-to-back sends, immediate
+return after command submission, no timed wait even after 4,096 pending reads,
+read/write error propagation and unchanged INIT/SIPI commands. Apple Silicon
+hosts need Rosetta to execute this x86_64 suite. Runtime delivery waits only on
+the hardware status, without a timeout or polling budget; an APIC that never
+completes delivery therefore leaves the sender waiting. Remote-call completion
+remains a separate synchronization operation.
 
 The Kernel suites execute production IRQ ownership, Region/Port operations,
 Notification state and the common dispatcher with SMP on/off. They cover the
