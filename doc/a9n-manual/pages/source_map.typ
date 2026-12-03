@@ -56,8 +56,8 @@ Repository内の既存Markdownには，対象Revisionより前の説明が残っ
   (1.6fr, 1.4fr, 2.4fr),
   ([*Version domain*], [*Value*], [*Source*]),
   [Manual], [#raw(read("/version.txt").trim())], [`doc/a9n-manual/version.txt`．],
-  [CMake Project], [`0.4.0`], [Root `CMakeLists.txt`の`project()`．],
-  [Standard Kernel Build], [`0.4.0-smp+...`], [`src/kernel/CMakeLists.txt`がArchitecture，Build Type，Dateを付加する．`init_info`もこのVersion文字列から設定する．],
+  [CMake Project], [`0.4.1`], [Root `CMakeLists.txt`の`project()`．],
+  [Standard Kernel Build], [`0.4.1-smp+...`], [`src/kernel/CMakeLists.txt`がArchitecture，Build Type，Dateを付加する．`init_info`もこのVersion文字列から設定する．],
   [Kernel Fallback], [`0.1.0-unknown+00000000-UNKNOWN`], [`src/kernel/include/kernel/version.hpp`．],
 )
 

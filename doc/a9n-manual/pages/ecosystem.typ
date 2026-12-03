@@ -14,7 +14,7 @@ SPENCER，Nun，A9NLoader-rs，`a9n_abi`，`a9n_types`の役割はアーキテ�
 #reference_table(
   (1.4fr, 0.7fr, 3fr),
   ([Component], [Version], [本Revisionとの対応]),
-  [A9N Kernel], [`0.4.0`], [IRQ Affinity，独立したTrigger／Polarity指定，GET_INFO，TRY_AGAIN．Version Stageは`smp`．],
+  [A9N Kernel], [`0.4.1`], [IRQ Affinity，独立したTrigger／Polarity指定，GET_INFO，TRY_AGAIN．Version Stageは`smp`．],
   [`a9n-types`], [`0.5.0`], [`IrqTrigger`，`IrqPolarity`，`InterruptInfo`，`CapabilityError::TryAgain = 7`．],
   [`a9n_abi`], [`0.9.0`], [x86_64／AArch64の6引数MAKE_PORTと4 WordのGET_INFO．`a9n-types 0.5.0`へ依存する．],
 )
