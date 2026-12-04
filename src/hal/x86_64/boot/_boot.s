@@ -20,7 +20,7 @@ _boot_kernel_gateway:
     ; setup boot_stack
     extern __boot_stack_end
     lea rsp, [__boot_stack_end]
-    push rdi ; push boot_info_address
+    mov rbx, rdi ; preserve boot_info_address without misaligning the C call stack
 
     lgdt [_boot_gdtr]
     call _load_segment_register
@@ -93,7 +93,7 @@ _boot_higher_half:
 
     ; boot_info_configuration
     mov rax, 0xFFFF800000000000
-    pop rdi
+    mov rdi, rbx
     or rdi, rax
 
     mov rax, kernel_entry

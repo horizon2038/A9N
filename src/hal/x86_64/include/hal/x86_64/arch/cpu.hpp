@@ -43,6 +43,7 @@ namespace a9n::hal::x86_64
     liba9n::result<a9n::word, hal_error>                 try_allocate_core_number(void);
     void                                                 mark_core_booted(void);
 
+    inline uint8_t   is_ap_initialized { 0 };
     inline uint8_t   is_ap_runnable { 0 };
     inline uint8_t   has_ap_boot_failed { 0 };
     inline uint8_t   booted_core_count { 1 };

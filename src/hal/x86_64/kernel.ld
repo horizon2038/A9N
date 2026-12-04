@@ -8,7 +8,7 @@ KERNEL_DIRECT_MAP_GIB = 16;
 
 MEMORY
 {
-    trampoline (rwx) : ORIGIN = 0x6000, LENGTH = 0x2000
+    trampoline (rwx) : ORIGIN = 0x5000, LENGTH = 0x2000
     boot       (rwx) : ORIGIN = KERNEL_LMA_BASE, LENGTH = 1M
 
     /* kernel section */
@@ -18,12 +18,15 @@ MEMORY
 
 SECTIONS
 {
-    . = 0x5000;
+    . = ORIGIN(trampoline);
     __boot_ap_trampoline_start = .;
     . += 0x1000; /* reserve 1 page */
     __boot_ap_trampoline_end = .;
     __boot_ap_trampoline_gdtr = .;
     . += 0x1000;
+    ASSERT(__boot_ap_trampoline_original_end - __boot_ap_trampoline_original_start
+           <= __boot_ap_trampoline_end - __boot_ap_trampoline_start,
+           "AP trampoline exceeds its reserved page")
 
     .boot : ALIGN(0x1000)
     {

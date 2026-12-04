@@ -133,7 +133,7 @@ boot_ap_higher_half:
     extern x86_64_ap_entry
 
     mov rax, x86_64_ap_entry
-    jmp rax
+    call rax
 
 boot_ap_loop:
     ; usually this code is not called.

@@ -26,8 +26,6 @@ namespace a9n::hal::x86_64
     // vmxon_region must have page size (4KiB)
     static_assert(sizeof(vmxon_region) == a9n::PAGE_SIZE);
 
-    alignas(a9n::PAGE_SIZE) inline vmxon_region vmxon_region_core;
-
     hal_result enable_vmx(void);
 
     hal_result run_test_vm(void);

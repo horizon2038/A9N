@@ -3,6 +3,7 @@
 #include <hal/hal_result.hpp>
 
 #include <hal/x86_64/arch/control_register.hpp>
+#include <hal/x86_64/arch/cpu.hpp>
 #include <hal/x86_64/arch/msr.hpp>
 #include <hal/x86_64/virtualization/vmx/vmcs.hpp>
 #include <hal/x86_64/virtualization/vmx/vmcs_field.hpp>
@@ -14,6 +15,8 @@
 
 namespace a9n::hal::x86_64
 {
+    alignas(a9n::PAGE_SIZE) static vmxon_region vmxon_regions[kernel::CPU_COUNT_MAX];
+
     struct vmx_control_registers
     {
         uint32_t cr0_fixed_0;
@@ -98,28 +101,26 @@ namespace a9n::hal::x86_64
         a9n::kernel::utility::logger::printh("Enabling VMX ...\n");
         return check_support_vmx()
             .and_then(enable_vmx_control_registers)
+            .and_then(current_core_number)
             .and_then(
-                [](void) -> hal_result
+                [](a9n::word cpu) -> hal_result
                 {
-                    return configure_vmxon_region(vmxon_region_core);
-                }
-            )
-            .and_then(
-                [](void) -> hal_result
-                {
-                    a9n::kernel::utility::logger::printh("vmxon ...\n");
-                    return vmxon(vmxon_region_core)
-                        .or_else(
-                            []([[maybe_unused]] vmx_error e) -> hal_result
-                            {
-                                return hal_error::UNEXPECTED;
-                            }
-                        )
-                        .and_then(
-                            [](void) -> hal_result
-                            {
-                                a9n::kernel::utility::logger::printn(
-                                    R"(
+                    auto &region    = vmxon_regions[cpu];
+                    auto  enter_vmx = [&region]() -> hal_result
+                    {
+                        a9n::kernel::utility::logger::printh("vmxon ...\n");
+                        return vmxon(region)
+                            .or_else(
+                                []([[maybe_unused]] vmx_error e) -> hal_result
+                                {
+                                    return hal_error::UNEXPECTED;
+                                }
+                            )
+                            .and_then(
+                                [](void) -> hal_result
+                                {
+                                    a9n::kernel::utility::logger::printn(
+                                        R"(
 __      _________          
 \ \    / /__   __|         
  \ \  / /   | |________  __
@@ -128,12 +129,15 @@ __      _________
     \/      |_|      /_/\_\
                        
                                         )"
-                                );
-                                a9n::kernel::utility::logger::split();
+                                    );
+                                    a9n::kernel::utility::logger::split();
 
-                                return {};
-                            }
-                        );
+                                    return {};
+                                }
+                            );
+                    };
+
+                    return configure_vmxon_region(region).and_then(enter_vmx);
                 }
             );
     }
@@ -178,15 +182,14 @@ __      _________
                 {
                     logger::printh("Checking MSRs ...\n");
                     auto value = _read_msr(msr::FEATURE_CONTROL);
+                    if ((value & liba9n::enum_cast(msr_feature_control::LOCK_BIT)) == 0)
+                    {
+                        return enable_vmx_outside_smx();
+                    }
                     if ((value & liba9n::enum_cast(msr_feature_control::ENABLE_VMX_OUTSIDE_SMX)) == 0)
                     {
-                        if ((value & liba9n::enum_cast(msr_feature_control::LOCK_BIT)) == 0)
-                        {
-                            logger::printh("VMX: MSR is locked\n");
-                            return hal_error::UNSUPPORTED;
-                        }
-
-                        return enable_vmx_outside_smx();
+                        logger::printh("VMX: disabled by firmware\n");
+                        return hal_error::UNSUPPORTED;
                     }
 
                     return {};
@@ -197,14 +200,10 @@ __      _________
     static hal_result enable_vmx_outside_smx(void)
     {
         auto value = _read_msr(msr::FEATURE_CONTROL);
-        if (!value)
-        {
-            return hal_error::UNSUPPORTED;
-        }
-
         _write_msr(
             msr::FEATURE_CONTROL,
             value | liba9n::enum_cast(msr_feature_control::ENABLE_VMX_OUTSIDE_SMX)
+                | liba9n::enum_cast(msr_feature_control::LOCK_BIT)
         );
 
         return {};

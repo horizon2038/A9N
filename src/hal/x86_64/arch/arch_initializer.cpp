@@ -127,7 +127,7 @@ namespace a9n::hal::x86_64
         using constructor = void (*)(void);
         a9n::word constructor_count
             = (reinterpret_cast<a9n::word>(&__init_constructors_end)
-               - reinterpret_cast<a9n::word>(&__init_constructors_end))
+               - reinterpret_cast<a9n::word>(&__init_constructors_start))
             / sizeof(constructor);
         constructor *constructors = reinterpret_cast<constructor *>(&__init_constructors_start);
         for (auto i = 0; i < constructor_count; i++)
@@ -381,13 +381,13 @@ namespace a9n::hal::x86_64
     {
         using a9n::kernel::utility::logger;
 
-        a9n::physical_address destination_trampoline_end
-            = reinterpret_cast<a9n::physical_address>(__boot_ap_trampoline_end);
         a9n::physical_address destination_trampoline_start
             = reinterpret_cast<a9n::physical_address>(__boot_ap_trampoline_start);
         a9n::physical_address source_trampoline_start
             = reinterpret_cast<a9n::physical_address>(__boot_ap_trampoline_original_start);
-        auto boot_ap_trampoline_size = destination_trampoline_end - destination_trampoline_start;
+        auto boot_ap_trampoline_size
+            = reinterpret_cast<a9n::physical_address>(__boot_ap_trampoline_original_end)
+              - source_trampoline_start;
 
         a9n::physical_address destination_gdtr
             = reinterpret_cast<a9n::physical_address>(__boot_ap_trampoline_gdtr);
@@ -440,6 +440,20 @@ namespace a9n::hal::x86_64
             return bsp_apic_id_result.unwrap_error();
         }
 
+        auto wait_for_ap = []() -> hal_result
+        {
+            while (!atomic_load(&is_ap_initialized))
+            {
+                if (atomic_load(&has_ap_boot_failed))
+                {
+                    return hal_error::NO_SUCH_DEVICE;
+                }
+                spin_wait();
+            }
+
+            return {};
+        };
+
         a9n::word activated_cpu_count = 1;
         for (a9n::word i = 0;
              i < detected_cpu_count && activated_cpu_count < a9n::kernel::CPU_COUNT_MAX;
@@ -462,6 +476,8 @@ namespace a9n::hal::x86_64
                 activated_cpu_count,
                 local_apic_id
             );
+            // Initialize one AP at a time before reusing its completion flag.
+            atomic_store(&is_ap_initialized, 0);
             auto result
                 = ipi_init(local_apic_id)
                       .and_then(
@@ -491,13 +507,7 @@ namespace a9n::hal::x86_64
                               return ipi_startup(destination_trampoline_start, local_apic_id);
                           }
                       )
-                      .and_then(
-                          [=](void) -> hal_result
-                          {
-                              // wait 1ms
-                              return acpi_pm_timer_core.wait(1000);
-                          }
-                      );
+                      .and_then(wait_for_ap);
             if (!result)
             {
                 return result.unwrap_error();
@@ -557,6 +567,9 @@ namespace a9n::hal::x86_64
 
         auto *local_variable = local_variable_result.unwrap();
 
+        // Publish native CPU state before the BSP removes the identity mapping
+        // and exports logical CPU -> APIC ID targets to userland.
+        atomic_store(&is_ap_initialized, 1);
         while (!atomic_load(&is_ap_runnable))
         {
             asm volatile("pause" ::: "memory");
