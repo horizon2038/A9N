@@ -260,6 +260,12 @@ namespace a9n::hal::x86_64
                     fault = a9n::kernel::fault_type::INVALID_INSTRUCTION;
                     break;
 
+                case exception_type::BREAKPOINT :
+                case exception_type::DEBUG :
+                    fault      = a9n::kernel::fault_type::ARCHITECTURE;
+                    error_code = irq_number;
+                    break;
+
                 case exception_type::NMI :
                 case exception_type::BOUND_RANGE_EXCEEDED :
                 case exception_type::DEVICE_NOT_AVAILABLE :
@@ -277,8 +283,6 @@ namespace a9n::hal::x86_64
                 case exception_type::HYPERVISOR_INJECTION_EXCEPTION :
                 case exception_type::VMM_COMMUNICATION_EXCEPTION :
                 case exception_type::SECURITY_EXCEPTION :
-                case exception_type::BREAKPOINT :
-                case exception_type::DEBUG :
                     a9n::kernel::utility::logger::printh("===== FATAL FAULT HAS OCCURED =====\n");
                     a9n::kernel::utility::logger::printh(
                         "exception [%2d] : %s : %llu\n",
