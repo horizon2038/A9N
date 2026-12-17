@@ -143,19 +143,13 @@ namespace a9n::hal
 
     liba9n::result<a9n::kernel::cpu_local_variable *, hal_error> current_local_variable(void)
     {
-        using a9n::kernel::utility::logger;
-
-        if (!(x86_64::_read_cr4() & x86_64::cr4_flag::FS_GS_BASE)) [[unlikely]]
-        {
-            return hal_error::INIT_FIRST;
-        }
-
+        // Both boot paths enable FSGSBASE and clear GS before entering C++.
+        // Early logging also calls this function to obtain the core ID.
         auto local_variable
             = reinterpret_cast<a9n::kernel::cpu_local_variable *>(x86_64::read_gs_base());
         if (!local_variable) [[unlikely]]
         {
-            kernel::utility::logger::error("CPU local variable could not be found");
-            return hal_error::NO_SUCH_ADDRESS;
+            return hal_error::INIT_FIRST;
         }
 
         return local_variable;

@@ -70,7 +70,11 @@ _boot_lower_half:
     ; lower-half alias shares the kernel's global leaf entries.
     mov rax, cr4
     btr rax, 7
+    ; Establish FSGSBASE before any C++ per-core lookup. Start without a local.
+    bts rax, 16
     mov cr4, rax
+    xor eax, eax
+    wrgsbase rax
 
     ; setup paging
     extern init_page_table

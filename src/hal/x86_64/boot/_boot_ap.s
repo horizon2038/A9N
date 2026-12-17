@@ -129,6 +129,12 @@ __boot_ap_trampoline_original_end:
 bits 64
 section .text
 boot_ap_higher_half:
+    ; Match the BSP before entering C++ on this processor.
+    mov rax, cr4
+    bts rax, 16
+    mov cr4, rax
+    xor eax, eax
+    wrgsbase rax
     ; setup entry point
     extern x86_64_ap_entry
 
