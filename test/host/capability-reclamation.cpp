@@ -12,6 +12,14 @@ using namespace a9n::kernel;
 
 namespace
 {
+    template<typename Node>
+    concept exposes_unchecked_slot_lookup = requires(Node &node)
+    {
+        node.retrieve_slot_unchecked(a9n::word { 0 });
+    };
+
+    static_assert(!exposes_unchecked_slot_lookup<capability_node>);
+
     class test_object : public capability_component
     {
       public:
@@ -297,6 +305,13 @@ namespace
         CHECK(d.slots[0].type == capability_type::NONE);
         CHECK(d.node.retrieve_slot(0).unwrap() == &d.slots[0]);
         CHECK(d.node.retrieve_slot(15).unwrap() == &d.slots[15]);
+        capability_component &interface = d.node;
+        constexpr a9n::word invalid_indices[] { 16, ~a9n::word { 0 } };
+        for (a9n::word index : invalid_indices)
+        {
+            auto invalid = interface.retrieve_slot(index);
+            CHECK(!invalid && invalid.unwrap_error() == capability_lookup_error::INDEX_OUT_OF_RANGE);
+        }
     }
 
     void node_transfer_operations()
@@ -360,6 +375,7 @@ namespace
         static_assert(!capability_node::is_geometry_valid(63, 2));
         capability_slot slots[16] {};
         capability_slot authority {};
+        // Invalid Nodes must remain unpublished; lookup requires a valid Node.
         const a9n::word invalid[][2] { { 0, 0 }, { 0, 64 }, { 64, 4 }, { 63, 4 },
                                      { 0, (a9n::word { 1 } << 32) + 4 } };
         for (const auto &geometry : invalid)
@@ -368,14 +384,14 @@ namespace
             CHECK(!node.is_valid());
             CHECK(!try_configure_capability_node_slot(authority, node));
             CHECK(authority.type == capability_type::NONE);
-            CHECK(!node.retrieve_slot(0));
             CHECK(slots[0].type == capability_type::NONE);
         }
         capability_node missing(0, 4, nullptr);
         CHECK(!missing.is_valid());
-        auto unavailable = missing.traverse_slot(0, 4, 0);
-        CHECK(!unavailable && unavailable.unwrap_error() == capability_lookup_error::UNAVAILABLE);
+        CHECK(!try_configure_capability_node_slot(authority, missing));
+        CHECK(authority.type == capability_type::NONE);
         capability_node node(0, 4, slots);
+        CHECK(node.is_valid());
         CHECK(try_configure_capability_node_slot(authority, node));
         for (a9n::word index = 0; index < 16; ++index)
         {

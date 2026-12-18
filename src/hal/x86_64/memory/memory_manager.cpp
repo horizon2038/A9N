@@ -92,7 +92,8 @@ namespace a9n::hal
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::page_table &target_table,
         const a9n::virtual_address     target_address,
-        const a9n::word                rights
+        const a9n::word                rights,
+        tlb_invalidation              invalidation
     )
     {
         return validate_root_address_space(target_root)
@@ -144,7 +145,10 @@ namespace a9n::hal
                                 entry->page_size       = false;
                                 entry->execute_disable = !is_executable;
 
-                                invalidate_local_tlb<true>(target_root, target_address);
+                                if (invalidation == tlb_invalidation::IMMEDIATE)
+                                {
+                                    invalidate_local_tlb<true>(target_root, target_address);
+                                }
                                 return {};
                             }
                         );
@@ -155,7 +159,8 @@ namespace a9n::hal
     kernel::memory_map_result<> unmap_page_table(
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::page_table &target_table,
-        const a9n::virtual_address     target_address
+        const a9n::virtual_address     target_address,
+        tlb_invalidation              invalidation
     )
     {
         if (!target_table.address)
@@ -175,7 +180,10 @@ namespace a9n::hal
 
                     entry->init();
 
-                    invalidate_local_tlb<true>(target_root, target_address);
+                    if (invalidation == tlb_invalidation::IMMEDIATE)
+                    {
+                        invalidate_local_tlb<true>(target_root, target_address);
+                    }
                     return {};
                 }
             );
@@ -185,7 +193,8 @@ namespace a9n::hal
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::frame      &target_frame,
         const a9n::virtual_address     target_address,
-        const a9n::word                rights
+        const a9n::word                rights,
+        tlb_invalidation              invalidation
     )
     {
         DEBUG_LOG("map_frame");
@@ -251,17 +260,25 @@ namespace a9n::hal
                     DEBUG_LOG("entry.all : 0x%016llx", entry->all);
                     DEBUG_LOG("entry.page_size (is huge-page): %s", entry->page_size ? "true" : "false");
 
-                    DEBUG_LOG("invalidate page");
-                    invalidate_local_tlb<false>(target_root, target_address);
+                    if (invalidation == tlb_invalidation::IMMEDIATE)
+                    {
+                        invalidate_local_tlb<false>(target_root, target_address);
+                    }
                     return {};
                 }
             );
     }
 
+    void flush_address_space(const a9n::kernel::page_table &target_root)
+    {
+        invalidate_local_tlb<true>(target_root, 0);
+    }
+
     kernel::memory_map_result<> unmap_frame(
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::frame      &target_frame,
-        const a9n::virtual_address     target_address
+        const a9n::virtual_address     target_address,
+        tlb_invalidation              invalidation
     )
     {
         auto target_leaf_depth_result
@@ -289,7 +306,10 @@ namespace a9n::hal
 
                     entry->init();
 
-                    invalidate_local_tlb<false>(target_root, target_address);
+                    if (invalidation == tlb_invalidation::IMMEDIATE)
+                    {
+                        invalidate_local_tlb<false>(target_root, target_address);
+                    }
                     return {};
                 }
             );

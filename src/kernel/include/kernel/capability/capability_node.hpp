@@ -48,9 +48,8 @@ namespace a9n::kernel
         // the number of slots is 2^radix_bits.
         capability_slot *capability_slots;
 
-        capability_result operation_transfer(
-            process &owner, capability_slot &self, operation_type operation
-        );
+        capability_result
+            operation_transfer(process &owner, capability_slot &self, operation_type operation);
 
         capability_result operation_demote(process &owner, capability_slot &self);
 
@@ -60,6 +59,9 @@ namespace a9n::kernel
 
         capability_lookup_result
             lookup_slot(a9n::capability_descriptor target_descriptor, a9n::word descriptor_used_bits);
+
+        // Requires available storage and an index already bounded by this Node's radix.
+        capability_lookup_result retrieve_slot_unchecked(a9n::word index);
 
         // inline section
         inline const a9n::word calculate_capability_index(
@@ -90,7 +92,10 @@ namespace a9n::kernel
                 && radix <= a9n::WORD_BITS - ignored;
         }
 
-        bool is_valid(void) const { return capability_slots != nullptr; }
+        bool is_valid(void) const
+        {
+            return capability_slots != nullptr;
+        }
 
         capability_node(
             a9n::word        initial_ignore_bits,
@@ -102,7 +107,7 @@ namespace a9n::kernel
 
         capability_result revoke(capability_slot &self) override;
 
-        // The caller supplies an index within this Node's radix.
+        // Validate Slot storage availability and the index against this Node's radix.
         capability_lookup_result retrieve_slot(a9n::word index) override;
 
         capability_lookup_result traverse_slot(

@@ -21,6 +21,8 @@ namespace a9n::kernel
             RESERVED_0,
             RESERVED_1,
             RESERVED_2,
+            RESERVED_3,
+            RESERVED_4,
 
             // for map
             MAP_DESCRIPTOR = RESERVED_0,
@@ -37,6 +39,19 @@ namespace a9n::kernel
 
             // for can_map_frame_size_bits
             CAN_MAP_FRAME_SIZE_BITS_SIZE_BITS = RESERVED_0,
+
+            // for map_range
+            MAP_RANGE_ADDRESS         = RESERVED_0,
+            MAP_RANGE_ATTRIBUTE       = RESERVED_1,
+            MAP_RANGE_NODE_DESCRIPTOR = RESERVED_2,
+            MAP_RANGE_NODE_OFFSET     = RESERVED_3,
+            MAP_RANGE_NODE_COUNT      = RESERVED_4,
+
+            // for unmap_range
+            UNMAP_RANGE_ADDRESS         = RESERVED_0,
+            UNMAP_RANGE_NODE_DESCRIPTOR = RESERVED_1,
+            UNMAP_RANGE_NODE_OFFSET     = RESERVED_2,
+            UNMAP_RANGE_NODE_COUNT      = RESERVED_3,
         };
 
         enum result_index : a9n::word
@@ -46,15 +61,21 @@ namespace a9n::kernel
 
             // for get_address
             RESULT_DEPTH = RESERVED_0,
+
+            // for map_range / unmap_range
+            COMPLETED_COUNT = RESERVED_0,
         };
 
         enum operation_type : a9n::word
         {
             NONE,
             MAP,
+            MAP_RANGE,
             UNMAP,
+            UNMAP_RANGE,
             GET_UNSET_DEPTH,
             CAN_MAP_FRAME_SIZE_BITS,
+            // multiple operations can be batched together, but they must be of the same type
         };
 
       public:
@@ -66,7 +87,9 @@ namespace a9n::kernel
         capability_result execute(process &owner, capability_slot &self) override;
 
         capability_result operation_map(process &owner, capability_slot &self);
+        capability_result operation_map_range(process &owner, capability_slot &self);
         capability_result operation_unmap(process &owner, capability_slot &self);
+        capability_result operation_unmap_range(process &owner, capability_slot &self);
         capability_result operation_get_unset_depth(process &owner, capability_slot &self);
         capability_result operation_can_map_frame_size_bits(process &owner, capability_slot &self);
 

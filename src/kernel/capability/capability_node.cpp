@@ -255,11 +255,20 @@ namespace a9n::kernel
 
     capability_lookup_result capability_node::retrieve_slot(a9n::word index)
     {
-        if (!capability_slots) [[unlikely]]
+        // since it is accessed from the outside, range checking is essential.
+        if (index >= (static_cast<a9n::word>(1) << radix_bits)) [[unlikely]]
         {
-            return capability_lookup_error::UNAVAILABLE;
+            return capability_lookup_error::INDEX_OUT_OF_RANGE;
         }
 
+        return &(capability_slots[index]);
+    }
+
+    capability_lookup_result capability_node::retrieve_slot_unchecked(a9n::word index)
+    {
+        // when an index of node radix bits is extracted from the capability_descriptor,
+        // this index is guaranteed to be within the range of the number of slots.
+        // this is because the number of slots in a capability_node is 2^node_radix_bits.
         return &(capability_slots[index]);
     }
 
@@ -346,10 +355,12 @@ namespace a9n::kernel
         DEBUG_LOG("descriptor : 0x%016llx", descriptor);
         DEBUG_LOG("used bits : %8llu", descriptor_used_bits);
 
+        // INVARIANT: nodes capable of executing lookup_slot must have capability_slots configured
+        // therefore, null checks for capability_slots are not necessary here.
         auto index = calculate_capability_index(descriptor, descriptor_used_bits);
         DEBUG_LOG("index : %8llu", index);
 
-        return retrieve_slot(index);
+        return retrieve_slot_unchecked(index);
     }
 
 }
