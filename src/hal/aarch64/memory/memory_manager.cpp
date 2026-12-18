@@ -102,7 +102,8 @@ namespace a9n::hal
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::page_table &target_table,
         a9n::virtual_address           target_address,
-        a9n::word
+        a9n::word,
+        tlb_invalidation              invalidation
     )
     {
         if (!target_table.address || (target_table.address & (a9n::PAGE_SIZE - 1)) != 0)
@@ -129,7 +130,10 @@ namespace a9n::hal
         }
         *entry = (target_table.address & descriptor_address_mask) | aarch64::descriptor_valid
                | aarch64::descriptor_table_page;
-        invalidate_if_current(target_root, target_address);
+        if (invalidation == tlb_invalidation::IMMEDIATE)
+        {
+            invalidate_if_current(target_root, target_address);
+        }
         return {};
     }
 

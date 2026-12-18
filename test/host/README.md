@@ -154,8 +154,9 @@ HAL and scheduling effects. Its timings are not hardware syscall latencies.
 x86_64/AArch64 page-table code with ASan/UBSan, with SMP enabled and disabled.
 Only privileged effects and message-register/IPI transport are substituted.
 It checks empty and 512-Frame batches, partial validation/HAL failures, Node
-bounds, mixed Frame sizes, consecutive PageTable removal, inactive local roots
-and shootdown-send failures.
+bounds, mixed Frame sizes and Frame/PageTable ranges, consecutive PageTable
+mapping/removal at each supported depth, inactive local roots and shootdown-send
+failures.
 An updated batch performs one local invalidation when active and sends at most
 one IPI per remote owner; zero completed Frames cause neither. Partial batches
 flush their updated prefix before returning its completed count. AArch64 also

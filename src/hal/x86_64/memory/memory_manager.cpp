@@ -92,7 +92,8 @@ namespace a9n::hal
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::page_table &target_table,
         const a9n::virtual_address     target_address,
-        const a9n::word                rights
+        const a9n::word                rights,
+        tlb_invalidation              invalidation
     )
     {
         return validate_root_address_space(target_root)
@@ -144,7 +145,10 @@ namespace a9n::hal
                                 entry->page_size       = false;
                                 entry->execute_disable = !is_executable;
 
-                                invalidate_local_tlb<true>(target_root, target_address);
+                                if (invalidation == tlb_invalidation::IMMEDIATE)
+                                {
+                                    invalidate_local_tlb<true>(target_root, target_address);
+                                }
                                 return {};
                             }
                         );

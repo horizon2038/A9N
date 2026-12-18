@@ -32,7 +32,8 @@ namespace a9n::hal
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::page_table &target_table,
         const a9n::virtual_address     target_address,
-        const a9n::word                rights = static_cast<a9n::word>(a9n::kernel::rights::ALL)
+        const a9n::word                rights = static_cast<a9n::word>(a9n::kernel::rights::ALL),
+        tlb_invalidation              invalidation = tlb_invalidation::IMMEDIATE
     );
     kernel::memory_map_result<> unmap_page_table(
         const a9n::kernel::page_table &target_root,

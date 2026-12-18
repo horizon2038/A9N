@@ -316,6 +316,35 @@ namespace a9n::kernel
                                       {
                                           switch (target_slot->type)
                                           {
+                                              case capability_type::PAGE_TABLE :
+                                                  {
+                                                      auto target_table = convert_slot_data_to_page_table(
+                                                          target_slot->data
+                                                      );
+                                                      auto size_result = a9n::hal::search_page_table_cover_size_by_depth(
+                                                          root_table, target_table.get_depth() + 1
+                                                      ).transform_error(convert_memory_map_to_capability_error);
+                                                      if (!size_result)
+                                                      {
+                                                          return size_result.unwrap_error();
+                                                      }
+                                                      const auto size = size_result.unwrap();
+                                                      if ((current_address & (size - 1)) != 0)
+                                                      {
+                                                          return capability_error::INVALID_ARGUMENT;
+                                                      }
+
+                                                      return a9n::hal::map_page_table(
+                                                                 root_table,
+                                                                 target_table,
+                                                                 current_address,
+                                                                 attribute,
+                                                                 a9n::hal::tlb_invalidation::DEFERRED
+                                                      )
+                                                          .transform_error(convert_memory_map_to_capability_error)
+                                                          .transform([&](void) { current_address += size; });
+                                                  }
+
                                               case capability_type::FRAME :
                                                   {
                                                       auto target_frame = convert_slot_data_to_frame(

@@ -83,6 +83,25 @@ namespace
             }
         }
 
+        void prepare_page_tables(a9n::word count, a9n::word depth, a9n::word address)
+        {
+            for (a9n::word parent_depth = 3; parent_depth > depth; --parent_depth)
+            {
+                CHECK(next_table < 8);
+                page_table parent {
+                    reinterpret_cast<a9n::physical_address>(tables[next_table++]), parent_depth
+                };
+                CHECK(a9n::hal::map_page_table(root, parent, address));
+            }
+            for (a9n::word index = 0; index < count; ++index)
+            {
+                CHECK(next_table < 8);
+                CHECK(try_configure_page_table_slot(frames[index], page_table {
+                    reinterpret_cast<a9n::physical_address>(tables[next_table++]), depth
+                }));
+            }
+        }
+
         a9n::word &leaf(a9n::word address, a9n::word size_bits = 12)
         {
             auto *table = tables[0];
@@ -350,6 +369,100 @@ namespace
         unaligned.check_completion(1);
     }
 
+    void page_table_ranges()
+    {
+        const a9n::word depths[] { 1, 2, 3 };
+        const bool active_states[] { false, true };
+        for (auto active : active_states)
+        {
+            for (auto depth : depths)
+            {
+                fixture test;
+                const auto span_bits = 12 + 9 * depth;
+                const auto span = a9n::word { 1 } << span_bits;
+                test.prepare_page_tables(2, depth, span);
+                test.reset_effects(active);
+                if (active)
+                {
+                    expected_local_flushes = 1;
+                }
+                CHECK(test.map_range(2, 0, span));
+                test.check_completion(2, active);
+                CHECK(test.leaf(span, span_bits) & 1);
+                CHECK(test.leaf(2 * span, span_bits) & 1);
+                test.reset_effects(active);
+                if (active)
+                {
+                    expected_local_flushes = 1;
+                }
+                CHECK(test.unmap_range(2, 0, span));
+                test.check_completion(2, active);
+                CHECK(test.leaf(span, span_bits) == 0);
+                CHECK(test.leaf(2 * span, span_bits) == 0);
+            }
+        }
+    }
+
+    void page_table_map_failures()
+    {
+        constexpr auto span = 1ULL << 21;
+        fixture conflict;
+        conflict.prepare_page_tables(2, 1, base_address);
+        CHECK(a9n::hal::map_page_table(
+            conflict.root, convert_slot_data_to_page_table(conflict.frames[1].data), base_address + span
+        ));
+        const auto existing = conflict.leaf(base_address + span, 21);
+        conflict.reset_effects();
+        expected_local_flushes = 1;
+        auto result = conflict.map_range(2);
+        CHECK(!result && result.unwrap_error() == capability_error::ILLEGAL_OPERATION);
+        conflict.check_completion(1);
+        CHECK(conflict.leaf(base_address, 21) & 1);
+        CHECK(conflict.leaf(base_address + span, 21) == existing);
+
+        fixture unaligned;
+        unaligned.prepare_page_tables(1, 1, base_address);
+        unaligned.reset_effects();
+        result = unaligned.map_range(1, 0, base_address + a9n::PAGE_SIZE);
+        CHECK(!result && result.unwrap_error() == capability_error::INVALID_ARGUMENT);
+        unaligned.check_completion(0);
+        CHECK(unaligned.leaf(base_address, 21) == 0);
+
+        fixture missing_parent;
+        CHECK(try_configure_page_table_slot(missing_parent.frames[0], page_table {
+            reinterpret_cast<a9n::physical_address>(missing_parent.tables[1]), 1
+        }));
+        missing_parent.reset_effects();
+        result = missing_parent.map_range(1);
+        CHECK(!result && result.unwrap_error() == capability_error::INVALID_DESCRIPTOR);
+        missing_parent.check_completion(0);
+    }
+
+    void mixed_frame_and_page_table_range()
+    {
+        fixture test;
+        constexpr auto span = 1ULL << 21;
+        test.prepare_frame(0, base_address, 21);
+        CHECK(try_configure_page_table_slot(test.frames[1], page_table {
+            reinterpret_cast<a9n::physical_address>(test.tables[test.next_table++]), 1
+        }));
+        test.prepare_frame(2, base_address + 2 * span);
+        test.reset_effects();
+        expected_local_flushes = 1;
+        CHECK(test.map_range(3));
+        test.check_completion(3);
+        CHECK(test.leaf(base_address, 21) & 1);
+        CHECK(test.leaf(base_address + span, 21) & 1);
+        CHECK(test.leaf(base_address + 2 * span) & 1);
+        test.reset_effects();
+        expected_local_flushes = 1;
+        CHECK(test.unmap_range(3));
+        test.check_completion(3);
+        CHECK(test.leaf(base_address, 21) == 0);
+        CHECK(test.leaf(base_address + span, 21) == 0);
+        CHECK(test.leaf(base_address + 2 * span) == 0);
+    }
+
     void unmap_page_tables()
     {
         fixture test;
@@ -449,6 +562,9 @@ int main()
     unmap_failures();
     node_validation_and_bounds();
     mixed_frame_sizes();
+    page_table_ranges();
+    page_table_map_failures();
+    mixed_frame_and_page_table_range();
     unmap_page_tables();
     shootdown_failure();
     puts("PASS: MAP_RANGE/UNMAP_RANGE batch invalidation, partial completion, mixed sizes and shootdown failures");
