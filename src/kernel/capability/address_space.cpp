@@ -1,4 +1,6 @@
 #include <kernel/capability/address_space.hpp>
+#include <kernel/capability/capability_invocation.hpp>
+#include <kernel/capability/page_table_capability.hpp>
 
 #include <kernel/capability/capability_result.hpp>
 #include <kernel/config.hpp>
@@ -116,9 +118,17 @@ namespace a9n::kernel
                 DEBUG_LOG("address_space::map");
                 return operation_map(owner, self);
 
+            case operation_type::MAP_RANGE :
+                DEBUG_LOG("address_space::map_range");
+                return operation_map_range(owner, self);
+
             case operation_type::UNMAP :
                 DEBUG_LOG("address_space::unmap");
                 return operation_unmap(owner, self);
+
+            case operation_type::UNMAP_RANGE :
+                DEBUG_LOG("address_space::unmap_range");
+                return operation_unmap_range(owner, self);
 
             case operation_type::GET_UNSET_DEPTH :
                 DEBUG_LOG("address_space::get_unset_depth");
@@ -264,6 +274,137 @@ namespace a9n::kernel
             );
     }
 
+    capability_result address_space::operation_map_range(process &owner, capability_slot &self)
+    {
+        auto root_table = convert_slot_data_to_page_table(self.data);
+
+        return with_message_registers<MAP_RANGE_ADDRESS, MAP_RANGE_ATTRIBUTE, MAP_RANGE_NODE_DESCRIPTOR, MAP_RANGE_NODE_OFFSET, MAP_RANGE_NODE_COUNT>(
+            owner,
+            [&](a9n::word address,
+                a9n::word attribute,
+                a9n::word node_descriptor,
+                a9n::word node_offset,
+                a9n::word node_count) -> capability_result
+            {
+                auto      current_address = address;
+                a9n::word completed_count = 0;
+
+                auto check_address_alignment = [](a9n::word address, a9n::word size_radix_bits) -> bool
+                {
+                    return (address & ((static_cast<a9n::word>(1) << size_radix_bits) - 1)) == 0;
+                };
+
+                auto map_range = [&](capability_slot *node_slot) -> capability_result
+                {
+                    if (node_slot->type != capability_type::NODE)
+                    {
+                        return capability_error::INVALID_DESCRIPTOR;
+                    }
+
+                    for (a9n::word i = 0; i < node_count; i++)
+                    {
+                        if (!a9n::hal::is_valid_user_address(current_address))
+                        {
+                            return capability_error::INVALID_ARGUMENT;
+                        }
+
+                        auto result
+                            = node_slot->component->retrieve_slot(node_offset + i)
+                                  .transform_error(convert_lookup_to_capability_error)
+                                  .and_then(
+                                      [&](capability_slot *target_slot) -> capability_result
+                                      {
+                                          switch (target_slot->type)
+                                          {
+                                              case capability_type::FRAME :
+                                                  {
+                                                      auto target_frame = convert_slot_data_to_frame(
+                                                          target_slot->data
+                                                      );
+
+                                                      if (!check_address_alignment(
+                                                              current_address,
+                                                              target_frame.size_bits
+                                                          ))
+                                                      {
+                                                          return capability_error::INVALID_ARGUMENT;
+                                                      }
+                                                      return a9n::hal::map_frame(
+                                                                 root_table,
+                                                                 target_frame,
+                                                                 current_address,
+                                                                 attribute,
+                                                                 a9n::hal::tlb_invalidation::DEFERRED
+                                                      )
+                                                          .transform_error(
+                                                              convert_memory_map_to_capability_error
+                                                          )
+                                                          .transform(
+                                                              [&](void) -> void
+                                                              {
+                                                                  current_address
+                                                                      += (static_cast<a9n::word>(1)
+                                                                          << target_frame.size_bits);
+                                                              }
+                                                          );
+                                                  }
+
+                                              default :
+                                                  {
+                                                      return capability_error::INVALID_DESCRIPTOR;
+                                                  }
+                                          }
+                                      }
+                                  );
+
+                        if (!result)
+                        {
+                            return result;
+                        }
+
+                        completed_count = i + 1;
+                    }
+
+                    return {};
+                };
+
+                auto write_completed_count_ok = [&](void) -> capability_result
+                {
+                    return a9n::hal::configure_message_register(owner, COMPLETED_COUNT, completed_count)
+                        .transform_error(convert_hal_to_kernel_error)
+                        .transform_error(convert_kernel_to_capability_error);
+                };
+                auto write_completed_count_error = [&](capability_error e) -> capability_result
+                {
+                    a9n::hal::configure_message_register(owner, COMPLETED_COUNT, completed_count)
+                        .transform_error(convert_hal_to_kernel_error)
+                        .transform_error(convert_kernel_to_capability_error);
+                    return e;
+                };
+
+                auto result
+                    = owner.root_slot.component
+                          ->traverse_slot(node_descriptor, extract_depth(node_descriptor), a9n::BYTE_BITS)
+                          .transform_error(convert_lookup_to_capability_error)
+                          .and_then(map_range);
+
+                if (completed_count != 0)
+                {
+                    // Finish the updated prefix even when a later Frame failed.
+                    // One local flush and one IPI per remote owner suffice.
+                    a9n::hal::flush_address_space(root_table);
+                    auto shootdown_result = shootdown_remote_tlb(owner, root_table);
+                    if (!shootdown_result)
+                    {
+                        result = shootdown_result;
+                    }
+                }
+
+                return result.and_then(write_completed_count_ok).or_else(write_completed_count_error);
+            }
+        );
+    }
+
     capability_result address_space::operation_unmap(process &owner, capability_slot &self)
     {
         auto root_table = convert_slot_data_to_page_table(self.data);
@@ -362,6 +503,161 @@ namespace a9n::kernel
                         );
                 }
             );
+    }
+
+    capability_result address_space::operation_unmap_range(process &owner, capability_slot &self)
+    {
+        auto root_table = convert_slot_data_to_page_table(self.data);
+
+        return with_message_registers<UNMAP_RANGE_ADDRESS, UNMAP_RANGE_NODE_DESCRIPTOR, UNMAP_RANGE_NODE_OFFSET, UNMAP_RANGE_NODE_COUNT>(
+            owner,
+            [&](a9n::word address, a9n::word node_descriptor, a9n::word node_offset, a9n::word node_count)
+                -> capability_result
+            {
+                auto      current_address = address;
+                a9n::word completed_count = 0;
+
+                auto unmap_range         = [&](capability_slot *node_slot) -> capability_result
+                {
+                    if (node_slot->type != capability_type::NODE)
+                    {
+                        return capability_error::INVALID_DESCRIPTOR;
+                    }
+
+                    for (a9n::word i = 0; i < node_count; i++)
+                    {
+                        if (!a9n::hal::is_valid_user_address(current_address))
+                        {
+                            return capability_error::INVALID_ARGUMENT;
+                        }
+
+                        auto result
+                            = node_slot->component->retrieve_slot(node_offset + i)
+                                  .transform_error(convert_lookup_to_capability_error)
+                                  .and_then(
+                                      [&](capability_slot *target_slot) -> capability_result
+                                      {
+                                          switch (target_slot->type)
+                                          {
+                                              case capability_type::PAGE_TABLE :
+                                                  {
+                                                      auto target_table = convert_slot_data_to_page_table(
+                                                          target_slot->data
+                                                      );
+
+                                                      auto size_result
+                                                          = a9n::hal::search_page_table_cover_size_by_depth(
+                                                                root_table,
+                                                                target_table.get_depth() + 1
+                                                          )
+                                                                .transform_error(
+                                                                    convert_memory_map_to_capability_error
+                                                                );
+                                                      if (!size_result)
+                                                      {
+                                                          return size_result.unwrap_error();
+                                                      }
+                                                      const auto size = size_result.unwrap();
+                                                      if ((current_address & (size - 1)) != 0)
+                                                      {
+                                                          return capability_error::INVALID_ARGUMENT;
+                                                      }
+
+                                                      return a9n::hal::unmap_page_table(
+                                                                 root_table,
+                                                                 target_table,
+                                                                 current_address,
+                                                                 a9n::hal::tlb_invalidation::DEFERRED
+                                                      )
+                                                          .transform_error(
+                                                              convert_memory_map_to_capability_error
+                                                          )
+                                                          .transform(
+                                                              [&](void)
+                                                              {
+                                                                  current_address += size;
+                                                              }
+                                                          );
+                                                  }
+
+                                              case capability_type::FRAME :
+                                                  {
+                                                      auto target_frame = convert_slot_data_to_frame(
+                                                          target_slot->data
+                                                      );
+
+                                                      const auto size = static_cast<a9n::word>(1)
+                                                                     << target_frame.size_bits;
+                                                      if ((current_address & (size - 1)) != 0)
+                                                      {
+                                                          return capability_error::INVALID_ARGUMENT;
+                                                      }
+
+                                                      return a9n::hal::unmap_frame(
+                                                                 root_table,
+                                                                 target_frame,
+                                                                 current_address,
+                                                                 a9n::hal::tlb_invalidation::DEFERRED
+                                                      )
+                                                          .transform_error(
+                                                              convert_memory_map_to_capability_error
+                                                          )
+                                                          .transform(
+                                                              [&](void)
+                                                              {
+                                                                  current_address += size;
+                                                              }
+                                                          );
+                                                  }
+
+                                              default :
+                                                  {
+                                                      return capability_error::INVALID_DESCRIPTOR;
+                                                  }
+                                          }
+                                      }
+                                  );
+                        if (!result)
+                        {
+                            return result;
+                        }
+                        completed_count = i + 1;
+                    }
+
+                    return {};
+                };
+
+                auto write_completed_count = [&](void) -> capability_result
+                {
+                    return a9n::hal::configure_message_register(owner, COMPLETED_COUNT, completed_count)
+                        .transform_error(convert_hal_to_kernel_error)
+                        .transform_error(convert_kernel_to_capability_error);
+                };
+
+                auto result
+                    = owner.root_slot.component
+                          ->traverse_slot(node_descriptor, extract_depth(node_descriptor), a9n::BYTE_BITS)
+                          .transform_error(convert_lookup_to_capability_error)
+                          .and_then(unmap_range);
+
+                if (completed_count != 0)
+                {
+                    a9n::hal::flush_address_space(root_table);
+                    auto shootdown_result = shootdown_remote_tlb(owner, root_table);
+                    if (!shootdown_result)
+                    {
+                        result = shootdown_result;
+                    }
+                }
+
+                auto count_result = write_completed_count();
+                if (!count_result)
+                {
+                    return count_result;
+                }
+                return result;
+            }
+        );
     }
 
     capability_result address_space::operation_get_unset_depth(process &owner, capability_slot &self)

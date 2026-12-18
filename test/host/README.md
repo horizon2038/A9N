@@ -148,6 +148,22 @@ HAL and scheduling effects. Its timings are not hardware syscall latencies.
 
 # Capability reclamation and lookup hot-path regressions
 
+## Batched address-space mapping
+
+`sh test/host/run-address-space-maps.sh` runs production MAP_RANGE/UNMAP_RANGE, Node lookup and
+x86_64/AArch64 page-table code with ASan/UBSan, with SMP enabled and disabled.
+Only privileged effects and message-register/IPI transport are substituted.
+It checks empty and 512-Frame batches, partial validation/HAL failures, Node
+bounds, mixed Frame sizes, consecutive PageTable removal, inactive local roots
+and shootdown-send failures.
+An updated batch performs one local invalidation when active and sends at most
+one IPI per remote owner; zero completed Frames cause neither. Partial batches
+flush their updated prefix before returning its completed count. AArch64 also
+publishes descriptors before remote shootdown when the local root is inactive.
+These counters check batching and ordering, not hardware latency or remote ACKs.
+
+## Capability lookup and reclamation
+
 ```sh
 sh test/host/run-capability-reclamation.sh
 sh test/host/run-smp-reclamation.sh
@@ -176,10 +192,12 @@ remaining-alias and final-alias cases, sharing only the unlink/reset step.
 Regressions also exercise both const/mutable alias lookup and empty linked-Slot
 removal without disturbing neighboring Slots or finalizing their Objects.
 
-Node geometry checks run at construction/configuration. `retrieve_slot` retains
-its original contract: callers supply an index within the Node's radix; it checks
-Slot storage availability, not index bounds. `lookup_slot` extracts a radix-masked
-index and calls `retrieve_slot`. `traverse_slot` retains its original `.and_then`
+Node geometry checks run at construction/configuration. Invalid Nodes cannot be
+published; lookup assumes a valid Node with configured Slot storage. Public
+`retrieve_slot` checks index bounds. Internal `lookup_slot` extracts a radix-masked
+index and calls the private, nonvirtual `retrieve_slot_unchecked` without repeating
+the bounds check. Host regressions check interface bounds, rejection of invalid
+Nodes at publication and the helper's private visibility. `traverse_slot` retains its original `.and_then`
 chain for termination and recursive lookup, without a per-Node reclamation flag
 mask or new depth-validation branch.
 Descriptors must supply a valid depth for each traversed Node, as in the

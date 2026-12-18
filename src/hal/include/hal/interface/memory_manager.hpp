@@ -20,6 +20,14 @@ namespace a9n::hal
     kernel::memory_map_result<>
         validate_root_address_space(const a9n::kernel::page_table &target_root);
 
+    enum class tlb_invalidation
+    {
+        IMMEDIATE,
+        DEFERRED,
+    };
+
+    // DEFERRED callers must flush_address_space after any successful updates,
+    // including a partially completed batch, before returning to user mode.
     kernel::memory_map_result<> map_page_table(
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::page_table &target_table,
@@ -29,19 +37,26 @@ namespace a9n::hal
     kernel::memory_map_result<> unmap_page_table(
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::page_table &target_table,
-        const a9n::virtual_address     target_address
+        const a9n::virtual_address     target_address,
+        tlb_invalidation              invalidation = tlb_invalidation::IMMEDIATE
     );
-
     kernel::memory_map_result<> map_frame(
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::frame      &target_frame,
         const a9n::virtual_address     target_address,
-        const a9n::word                rights = static_cast<a9n::word>(a9n::kernel::rights::ALL)
+        const a9n::word                rights = static_cast<a9n::word>(a9n::kernel::rights::ALL),
+        tlb_invalidation              invalidation = tlb_invalidation::IMMEDIATE
     );
+
+    // Publish batched page-table writes and invalidate the local translations
+    // if this address space is active. Remote shootdown belongs to the caller.
+    void flush_address_space(const a9n::kernel::page_table &target_root);
+
     kernel::memory_map_result<> unmap_frame(
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::frame      &target_frame,
-        const a9n::virtual_address     target_address
+        const a9n::virtual_address     target_address,
+        tlb_invalidation              invalidation = tlb_invalidation::IMMEDIATE
     );
 
     kernel::memory_map_result<a9n::word> search_unset_page_table_depth(

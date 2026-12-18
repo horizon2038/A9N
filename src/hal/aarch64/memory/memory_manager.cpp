@@ -136,7 +136,8 @@ namespace a9n::hal
     kernel::memory_map_result<> unmap_page_table(
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::page_table &target_table,
-        a9n::virtual_address           target_address
+        a9n::virtual_address           target_address,
+        tlb_invalidation              invalidation
     )
     {
         if (!target_table.address)
@@ -150,7 +151,10 @@ namespace a9n::hal
             return entry_result.unwrap_error();
         }
         *entry_result.unwrap() = 0;
-        invalidate_if_current(target_root, target_address);
+        if (invalidation == tlb_invalidation::IMMEDIATE)
+        {
+            invalidate_if_current(target_root, target_address);
+        }
         return {};
     }
 
@@ -158,7 +162,8 @@ namespace a9n::hal
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::frame      &target_frame,
         a9n::virtual_address           target_address,
-        a9n::word                      rights
+        a9n::word                      rights,
+        tlb_invalidation              invalidation
     )
     {
         if (!kernel::is_valid_mapping_attribute(rights))
@@ -220,14 +225,32 @@ namespace a9n::hal
         }
 
         *entry = descriptor;
-        invalidate_if_current(target_root, target_address);
+        if (invalidation == tlb_invalidation::IMMEDIATE)
+        {
+            invalidate_if_current(target_root, target_address);
+        }
         return {};
+    }
+
+    void flush_address_space(const a9n::kernel::page_table &target_root)
+    {
+        if (aarch64::current_user_page_table() == target_root.address)
+        {
+            aarch64::invalidate_tlb_all();
+        }
+        else
+        {
+            // Even an inactive local root can be active on another CPU.
+            // Publish its descriptors before the caller sends shootdown IPIs.
+            aarch64::data_synchronization_barrier();
+        }
     }
 
     kernel::memory_map_result<> unmap_frame(
         const a9n::kernel::page_table &target_root,
         const a9n::kernel::frame      &target_frame,
-        a9n::virtual_address           target_address
+        a9n::virtual_address           target_address,
+        tlb_invalidation              invalidation
     )
     {
         auto depth_result = aarch64::convert_leaf_size_bits_to_internal_depth(target_frame.size_bits);
@@ -242,7 +265,10 @@ namespace a9n::hal
             return entry_result.unwrap_error();
         }
         *entry_result.unwrap() = 0;
-        invalidate_if_current(target_root, target_address);
+        if (invalidation == tlb_invalidation::IMMEDIATE)
+        {
+            invalidate_if_current(target_root, target_address);
+        }
         return {};
     }
 
