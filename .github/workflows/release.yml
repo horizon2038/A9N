@@ -65,15 +65,24 @@ jobs:
             exit 1
           fi
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
 
-          gh release create "${GITHUB_REF_NAME}" \
-            release-assets/*.tar.gz \
-            --title "Release ${GITHUB_REF_NAME}" \
-            --notes-from-tag \
-            --verify-tag
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              release-assets/*.tar.gz \
+              --clobber
+            gh release edit "${GITHUB_REF_NAME}" \
+              --title "Release ${GITHUB_REF_NAME}" \
+              --notes "$(git for-each-ref --format='%(contents)' "refs/tags/${GITHUB_REF_NAME}")"
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              release-assets/*.tar.gz \
+              --title "Release ${GITHUB_REF_NAME}" \
+              --notes-from-tag \
+              --verify-tag
+          fi
