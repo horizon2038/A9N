@@ -11,5 +11,6 @@ compiler=${CXX:-clang++}
     -I "$a9n_dir/src/kernel/include" -I "$a9n_dir/src/liba9n/include" \
     "$a9n_dir/test/host/smp-reclamation.cpp" \
     "$a9n_dir/src/kernel/process/lock.cpp" \
+    "$a9n_dir/src/kernel/process/remote_call.cpp" \
     "$a9n_dir/src/kernel/process/reclamation.cpp" -o "$test_dir/smp-reclamation"
 "$test_dir/smp-reclamation"

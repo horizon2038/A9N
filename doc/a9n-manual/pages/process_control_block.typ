@@ -41,7 +41,7 @@ Descriptorを受け取るFieldでは，呼出しProcessのRoot Capability Node�
   [`7`], [`thread_local_base`], [`MR10`], [HALがUser Addressとして受理する値をThread-local Baseへ設定する．対応するHardware ContextはアーキテクチャごとのABIが定める．],
   [`8`], [`priority`], [`MR11`], [0以上32未満のPriorityを設定する．大きい値ほど高Priorityである．],
   [`9`], [`affinity`], [`MR12`], [Logical CPU Core Indexを設定する．`core_count()`以上の値，READY Processまたは実行中Processの別Coreへの変更は`INVALID_ARGUMENT`となる．],
-  [`10`], [`use_fpu`], [`MR13`], [0はFPU/SIMDを禁止し，0以外は許可する．新規PCBとIDLEでは禁止，Initは許可する．禁止Process間の切替はFPU操作を行わない．実行中対象はそのCPUで同期更新し，無効化前の保存状態を再許可時に復元する．],
+  [`10`], [`use_fpu`], [`MR13`], [0はFPU/SIMDを禁止し，0以外は許可する．新規PCBとIDLEでは禁止，Initは許可する．CPUごとにownerを保持し，不使用Processを挟んで同じownerへ戻る場合は保存・復元しない．実行中対象の使用許可はそのCPUで同期更新する．],
 )
 
 #figure(
@@ -81,6 +81,17 @@ Bit 11以降はカーネルが解釈しない．ユーザ空間は未使用Bit�
 #notice(
   [WARNING],
   [`frame_ipc_buffer`はFrameの物理Addressをカーネルから参照できるAddressへ変換する．Frame Size，構造体の配置，ユーザ空間のMappingは`CONFIGURE`で検査されない．IPC Bufferには専用Frameを用い，`ipc_buffer`構造体をFrame先頭へ配置する必要がある．],
+)
+
+== FPU State Ownership
+
+Kernelは各CPUの`fpu_owner`に，そのCPUへ最後にロードしたFloating-point Contextの所有Processを保持する．不使用Processへの切替では命令アクセスだけを禁止し，ownerとRegister Stateを保持する．同じownerへの復帰は使用許可の更新だけで済む．別のFPU使用Processへ切り替わる時に，直前の不使用Processではなく記録されたownerを退避して，新しいContextを復元する．禁止中の命令実行は`FPU_UNAVAILABLE`でResolverへ通知し，自動Enableしない．
+
+停止・Revokeの完了前，およびAffinityの変更前には，所有CPU上で未保存Stateを退避し，Register Stateを初期状態へ戻してownerを解除する．解除失敗時はPCBを再初期化せず，Affinityも変更しない．Kernelは停止・設定・移動をGiant Lockで直列化する．
+
+#notice(
+  [CAUTION],
+  [ownerを保持したままFPUを禁止する方式は，影響を受けるIntel CPUで投機実行を通じた機密漏えいまで防ぐ保証ではない．#link("https://www.intel.com/content/www/us/en/security-center/advisory/intel-sa-00145.html")[Intel SA-00145]を参照すること．],
 )
 
 == Register Access
@@ -253,6 +264,6 @@ A9NのDirect Scheduleは，L4系MicrokernelのDirect Process Switchに由来す�
 
 == Revoke and Lifetime
 
-PCBをRevokeすると，ProcessをIPCおよびNotificationのWait Queueから外し，Suspend状態へ移す．続いて，Root Node，Root Address Space，IPC Buffer Frame，Resolver Port，Notification Portの内部Slotを削除し，Hardware ContextとFloating-point Contextを初期化し直す．
+PCBをRevokeすると，最初にProcessを同期停止し，残っているFPU ownerを所有CPU上で退避・解除する．完了後にProcessをIPCおよびNotificationのWait Queueから外し，Root Node，Root Address Space，IPC Buffer Frame，Resolver Port，Notification Portの内部Slotを削除して，Hardware ContextとFloating-point Contextを初期化し直す．
 
 PCB Object用MemoryはGenericへ個別返却されない．PCB CapabilityをRemoveしても，同じPCBを参照するSibling Slotが残る場合，PCB Revokeは実行されない．Reply Stateを持つProcessには相手ProcessへのPointerが残るため，ユーザ空間はIPC Sessionを終了してからPCBを破棄する必要がある．

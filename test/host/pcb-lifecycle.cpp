@@ -2,6 +2,7 @@
 #include <kernel/capability/ipc_port.hpp>
 #include <kernel/capability/notification_port.hpp>
 #include <kernel/utility/logger.hpp>
+#include <kernel/process/floating_context.hpp>
 #include <hal/interface/cpu.hpp>
 #include <stdio.h>
 #include <stdlib.h>
@@ -128,7 +129,13 @@ namespace a9n::kernel
         }
         target.status = process_status::BLOCKED_SUSPEND;
         stopped_process = &target;
-        return {};
+        auto &local = cpu_local_variables[target.core_affinity];
+        if (local.current_process == &target)
+        {
+            local.current_process = nullptr;
+            local.is_idle = true;
+        }
+        return release_floating_context(target).transform_error(convert_hal_to_kernel_error);
     }
     capability_result ipc_port::cancel_reply(process &target, reply_cancellation_mode mode)
     {
@@ -380,14 +387,40 @@ int main()
         messages[13] = 42;
         CHECK(pcb.operation_configure(owner, self));
         CHECK(pcb.process_core.use_fpu);
+        CHECK(cpu_local_variables[0].fpu_owner == &pcb.process_core);
+        failed_floating = true;
+        CHECK(!pcb.revoke(self));
+        CHECK(cpu_local_variables[0].fpu_owner == &pcb.process_core);
+        failed_floating = false;
         CHECK(pcb.revoke(self));
         CHECK(!pcb.process_core.use_fpu);
+        CHECK(!cpu_local_variables[0].fpu_owner);
         failed_read = 13;
         CHECK(!pcb.operation_configure(owner, self));
         CHECK(!pcb.process_core.use_fpu);
         failed_read = ~a9n::word { 0 };
         messages[2] = 0;
         cpu_local_variables[0].current_process = nullptr;
+    }
+    {
+        process_control_block pcb;
+        capability_slot self {};
+        auto &target = pcb.process_core;
+        target.status = process_status::BLOCKED_WAIT;
+        target.core_affinity = 1;
+        auto &old_cpu = cpu_local_variables[1];
+        old_cpu.current_process = nullptr;
+        old_cpu.is_idle = true;
+        old_cpu.fpu_owner = &target; // Permission can be disabled while still owning a live bank.
+        messages[2] = a9n::word { 1 } << 9; // CONFIGURE AFFINITY wire bit
+        messages[12] = 0;
+        failed_floating = true;
+        CHECK(!pcb.operation_configure(owner, self));
+        CHECK(target.core_affinity == 1 && old_cpu.fpu_owner == &target);
+        failed_floating = false;
+        CHECK(pcb.operation_configure(owner, self));
+        CHECK(target.core_affinity == 0 && !old_cpu.fpu_owner);
+        messages[2] = 0;
     }
     // SUSPEND must reach the same synchronous stop routine as revoke, including
     // for a running remote target. The helper's ACK protocol is tested separately.

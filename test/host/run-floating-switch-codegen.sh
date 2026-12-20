@@ -16,29 +16,28 @@ for arch in x86_64 aarch64; do
         -I "$a9n_dir/src/hal/$arch/include" -I "$a9n_dir/src/hal/include" \
         -I "$a9n_dir/src/kernel/include" -I "$a9n_dir/src/liba9n/include" \
         -c "$a9n_dir/test/host/floating-switch-codegen.cpp" -o "$test_dir/switch.o"
-    for probe in floating_disabled_switch floating_enabled_switch floating_enter_enabled floating_leave_enabled; do
+    for probe in floating_disabled_switch floating_enabled_switch floating_enter_enabled floating_leave_enabled floating_same_owner_return floating_same_owner_switch; do
         "$objdump" -dr --demangle --disassemble-symbols="$probe" "$test_dir/switch.o" > "$test_dir/code"
         grep -q "<$probe>:" "$test_dir/code"
-        if [ "$probe" = floating_disabled_switch ]; then
-            if grep -Ei 'a9n::hal::|xsave|xrstor|%cr0|CPACR' "$test_dir/code"; then
-                echo "$arch: disabled switch unexpectedly touches floating hardware" >&2
-                exit 1
-            fi
-        else
-            if [ "$probe" = floating_enter_enabled ]; then
-                grep -q 'a9n::hal::restore_floating_context' "$test_dir/code"
-                grep -q 'a9n::hal::configure_floating_context' "$test_dir/code"
-                if grep -q 'a9n::hal::switch_floating_context' "$test_dir/code"; then
-                    echo "$arch: disabled outgoing process unexpectedly saved" >&2
+        case "$probe" in
+            floating_disabled_switch|floating_same_owner_switch)
+                if grep -Ei 'a9n::(hal|kernel)::|xsave|xrstor|%cr0|CPACR' "$test_dir/code"; then
+                    echo "$arch: owner-preserving switch unexpectedly calls HAL" >&2
                     exit 1
                 fi
-            else
-                grep -q 'a9n::hal::switch_floating_context' "$test_dir/code"
-                if [ "$probe" = floating_leave_enabled ]; then
-                    grep -q 'a9n::hal::configure_floating_context' "$test_dir/code"
+                ;;
+            floating_leave_enabled|floating_same_owner_return)
+                grep -q 'a9n::hal::configure_floating_context' "$test_dir/code"
+                if grep -E 'a9n::hal::(switch|restore)_floating_context' "$test_dir/code"; then
+                    echo "$arch: retained owner unexpectedly transferred" >&2
+                    exit 1
                 fi
-            fi
-        fi
+                ;;
+            floating_enter_enabled|floating_enabled_switch)
+                grep -q 'a9n::hal::switch_floating_context' "$test_dir/code"
+                grep -q 'a9n::hal::restore_floating_context' "$test_dir/code"
+                ;;
+        esac
     done
     printf '%s: floating switch transitions and disabled fast path PASS\n' "$arch"
 done

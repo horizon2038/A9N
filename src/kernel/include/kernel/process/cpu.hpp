@@ -37,12 +37,15 @@ namespace a9n::kernel
         alignas(a9n::WORD_BITS) process_manager process_manager_core {};
         alignas(sizeof(a9n::word)) bool is_idle { false };
         process *pending_reschedule_target { nullptr };
+        // The live floating bank may belong to a process other than current_process.
+        alignas(sizeof(a9n::word)) process *fpu_owner { nullptr };
     } __attribute__((packed));
 
     // These fields are consumed directly by the x86-64 syscall/interrupt assembly through GS.
     static_assert(offsetof(cpu_local_variable, kernel_stack_pointer) == 0x00);
     static_assert(offsetof(cpu_local_variable, current_process) == 0x08);
     static_assert(offsetof(cpu_local_variable, scratch) == 0x20);
+    static_assert(offsetof(cpu_local_variable, fpu_owner) % alignof(process *) == 0);
 
     inline cpu_local_variable cpu_local_variables[CPU_COUNT_MAX];
     inline kernel_stack       kernel_stacks[CPU_COUNT_MAX];
@@ -58,6 +61,7 @@ namespace a9n::kernel
 
             // 1:1 map
             cpu_local_variables[i].core_number = i;
+            cpu_local_variables[i].fpu_owner = nullptr;
         }
     }
 }

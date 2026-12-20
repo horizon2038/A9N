@@ -25,7 +25,7 @@ namespace a9n::kernel
         process idle_context {};
         alignas(a9n::PAGE_SIZE) liba9n::std::array<uint8_t, a9n::PAGE_SIZE> idle_address_space_storage;
 
-        hal::hal_result switch_process_context(process &previous, process &next);
+        hal::hal_result switch_process_context(process &previous, process &next, cpu_local_variable &local);
 
         inline kernel_result configure_idle(process &target, a9n::word core_number);
 
@@ -156,7 +156,7 @@ namespace a9n::kernel
                     utility::logger::printk("Switching to user ...\n");
                     // No user floating state exists yet. Do not save the CPU's
                     // bootstrap bank over the first process's initialized bank.
-                    auto switched = switch_process_context(idle_process, *next_process);
+                    auto switched = switch_process_context(idle_process, *next_process, *local_variable);
                     if (!switched)
                     {
                         return switched;
@@ -201,7 +201,7 @@ namespace a9n::kernel
                         = local_variable->current_process ?
                             *local_variable->current_process :
                             idle_process;
-                    return switch_process_context(previous_process, idle_process)
+                    return switch_process_context(previous_process, idle_process, *local_variable)
                         .transform_error(convert_hal_to_kernel_error)
                         .and_then(
                             [&](void) -> kernel_result
@@ -247,7 +247,7 @@ namespace a9n::kernel
                     local_variable.current_process = next_process;
                     local_variable.is_idle         = false;
 
-                    return switch_process_context(preview_process, *next_process);
+                    return switch_process_context(preview_process, *next_process, local_variable);
                 }
             )
             .or_else(
@@ -287,7 +287,7 @@ namespace a9n::kernel
         local_variable.current_process  = &target_process;
         local_variable.is_idle          = false;
 
-        return switch_process_context(preview_process, target_process)
+        return switch_process_context(preview_process, target_process, local_variable)
             .transform_error(convert_hal_to_kernel_error);
     }
 
@@ -328,7 +328,7 @@ namespace a9n::kernel
                     local_variable.is_idle          = false;
 
                     DEBUG_LOG("Switching directly to process %p ...", next_process);
-                    return switch_process_context(preview_process, *next_process);
+                    return switch_process_context(preview_process, *next_process, local_variable);
                 }
             )
             .transform_error(convert_hal_to_kernel_error);
@@ -580,9 +580,9 @@ namespace a9n::kernel
 
     namespace
     {
-        hal::hal_result switch_process_context(process &previous, process &next)
+        hal::hal_result switch_process_context(process &previous, process &next, cpu_local_variable &local)
         {
-            auto floating = a9n::kernel::switch_floating_context(previous, next);
+            auto floating = a9n::kernel::switch_floating_context(previous, next, local);
             if (!floating)
             {
                 return floating;

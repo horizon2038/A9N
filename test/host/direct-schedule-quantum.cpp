@@ -273,3 +273,11 @@ int main()
     exhausted_quantum_is_not_refilled_by_direct_switch();
     puts("PASS: 9 direct-schedule quantum scenarios without donation (production process manager and scheduler)");
 }
+
+namespace a9n::hal
+{
+    // These fixtures have no FPU users: the Kernel must never call these.
+    hal_result configure_floating_context(process &, bool) { abort(); }
+    hal_result switch_floating_context(floating_context &, floating_context &) { abort(); }
+    hal_result restore_floating_context(floating_context &) { abort(); }
+}

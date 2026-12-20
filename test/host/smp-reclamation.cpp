@@ -1,5 +1,6 @@
 #include <kernel/process/lock.hpp>
 #include <kernel/process/reclamation.hpp>
+#include <kernel/process/floating_context.hpp>
 #include <hal/interface/interrupt.hpp>
 #include <pthread.h>
 #include <stdio.h>
@@ -22,6 +23,9 @@ namespace
     bool reject_context_switch = false;
     kernel_entry_type entry_type = kernel_entry_type::INTERRUPT;
     unsigned restarted_syscalls = 0;
+    unsigned floating_calls = 0;
+    a9n::word floating_bank[2] {};
+    bool floating_access[2] {};
     pthread_mutex_t atomic_mutex = PTHREAD_MUTEX_INITIALIZER;
 
     template<typename Lock>
@@ -90,18 +94,31 @@ namespace
 
 namespace a9n::hal
 {
+    a9n::word core_count() { return 2; }
+    liba9n::result<a9n::word, hal_error> current_core_number()
+    {
+        return static_cast<a9n::word>(core_number);
+    }
     liba9n::result<cpu_local_variable *, hal_error> current_local_variable()
     {
         return &cpu_local_variables[core_number];
     }
     hal_result send_ipi(ipi_type type, a9n::word destination)
     {
-        CHECK(type == ipi_type::RESCHEDULE && destination == 1);
+        CHECK(destination == 1);
         if (reject_ipi)
         {
             return hal_error::UNEXPECTED;
         }
-        ++sent_ipis;
+        if (type == ipi_type::REMOTE_CALL)
+        {
+            ++floating_calls;
+        }
+        else
+        {
+            CHECK(type == ipi_type::RESCHEDULE);
+            ++sent_ipis;
+        }
         return {};
     }
     uint32_t atomic_compare_exchange(volatile uint32_t *address, uint32_t expected, uint32_t desired)
@@ -141,9 +158,6 @@ namespace a9n::hal
 
 namespace a9n::kernel
 {
-    // This suite has no Remote Calls; production transport is tested separately.
-    void service_remote_call() {}
-
     kernel_result process_manager::mark_suspended(process &process)
     {
         process.status = process_status::BLOCKED_SUSPEND;
@@ -159,8 +173,9 @@ namespace a9n::kernel
         {
             return kernel_error::UNEXPECTED;
         }
-        // The real implementation saves FPU/TLS and changes the page table
-        // before publishing IDLE. The production mailbox must ACK afterwards.
+        CHECK(a9n::kernel::switch_floating_context(target, idle[core_number], local));
+        // The live bank remains owned by target while IDLE has access disabled.
+        // The stop wrapper must flush that owner after the stop ACK.
         local.current_process = &idle[core_number];
         local.is_idle = true;
         ++parked;
@@ -210,6 +225,10 @@ int main()
         remote.core_number = 1;
         remote.current_process = &target;
         remote.is_idle = false;
+        target.use_fpu = true;
+        remote.fpu_owner = &target;
+        floating_bank[1] = 1000 + iteration;
+        floating_access[1] = true;
         remote.pending_reschedule_target = &target;
         a9n::hal::atomic_store(&remote_entered, uint8_t { 0 });
         CHECK(giant_lock.lock());
@@ -219,6 +238,9 @@ int main()
         CHECK(stop_process_for_reclamation(target));
         CHECK(remote.current_process == &idle[1] && remote.is_idle);
         CHECK(!remote.pending_reschedule_target && !target.is_in_ready_queue);
+        CHECK(!remote.fpu_owner && !floating_access[1] && floating_bank[1] == 0);
+        CHECK(target.floating_registers[0] == 1000 + iteration);
+        CHECK(floating_calls == iteration + 1);
         CHECK(parked == iteration + 1 && sent_ipis == iteration + 1);
         const auto expected_pc = entry_type == kernel_entry_type::SYSCALL ? 0x4000 : 0x4002;
         CHECK(target.registers[15] == expected_pc);
@@ -238,6 +260,9 @@ int main()
         target.core_affinity = 1;
         remote.current_process = &target;
         remote.is_idle = false;
+        remote.fpu_owner = &target;
+        floating_access[1] = true;
+        floating_bank[1] = 777;
         target.status = process_status::READY;
         entry_type = kernel_entry_type::SYSCALL;
         reject_context_switch = fail_switch;
@@ -249,13 +274,48 @@ int main()
         const auto result = stop_process_for_reclamation(target);
         CHECK(static_cast<bool>(result) == !fail_switch);
         CHECK(target.registers[15] == (fail_switch ? 0x4002 : 0x4000));
+        if (fail_switch)
+        {
+            CHECK(remote.fpu_owner == &target && floating_access[1]);
+        }
+        else
+        {
+            CHECK(!remote.fpu_owner && !floating_access[1]);
+            CHECK(target.floating_registers[0] == 777);
+        }
         CHECK(giant_lock.unlock());
         CHECK(pthread_join(thread, nullptr) == 0);
     }
     target.core_affinity = 0;
     cpu_local_variables[0].current_process = &target;
     cpu_local_variables[0].is_idle = false;
+    cpu_local_variables[0].fpu_owner = &target;
+    floating_bank[0] = 12345;
+    floating_access[0] = true;
     CHECK(stop_process_for_reclamation(target));
     CHECK(cpu_local_variables[0].current_process == &idle[0]);
+    CHECK(!cpu_local_variables[0].fpu_owner && !floating_access[0]);
+    CHECK(target.floating_registers[0] == 12345);
     puts("SMP reclamation: 100 IRQ-masked entries, PC replay, ACK ordering, failed IPI/context switch retry and local stop PASS");
+}
+
+namespace a9n::hal
+{
+    hal_result configure_floating_context(process &, bool enabled)
+    {
+        floating_access[core_number] = enabled;
+        return {};
+    }
+
+    hal_result switch_floating_context(floating_context &previous, floating_context &next)
+    {
+        CHECK(floating_access[core_number]);
+        CHECK(cpu_local_variables[core_number].fpu_owner);
+        CHECK(&previous == &cpu_local_variables[core_number].fpu_owner->floating_registers);
+        previous[0] = floating_bank[core_number];
+        floating_bank[core_number] = next[0];
+        return {};
+    }
+
+    hal_result restore_floating_context(floating_context &) { abort(); }
 }

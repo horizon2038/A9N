@@ -224,7 +224,17 @@ namespace a9n::kernel
             {
                 return capability_error::INVALID_ARGUMENT;
             }
-            process_core.core_affinity = new_affinity;
+            if (new_affinity != process_core.core_affinity)
+            {
+                // A blocked process can still own its old CPU's live FP bank.
+                // Materialize that state before changing the ownership CPU.
+                auto released = release_floating_context(process_core);
+                if (!released)
+                {
+                    return capability_error::FATAL;
+                }
+                process_core.core_affinity = new_affinity;
+            }
         }
 
         if (configuration.contains(configuration_flag::USE_FPU))
