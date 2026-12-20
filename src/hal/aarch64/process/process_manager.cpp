@@ -1,6 +1,7 @@
 #include <hal/interface/process_manager.hpp>
 
 #include <hal/aarch64/arch/arch_context.hpp>
+#include <hal/aarch64/arch/floating_point.hpp>
 #include <hal/aarch64/memory/paging.hpp>
 
 #include <kernel/capability/page_table_capability.hpp>
@@ -22,11 +23,8 @@ namespace a9n::hal
         }
     }
 
-    hal_result switch_context(a9n::kernel::process &preview_process, a9n::kernel::process &next_process)
+    hal_result switch_context([[maybe_unused]] a9n::kernel::process &preview_process, a9n::kernel::process &next_process)
     {
-        aarch64::aarch64_save_floating_context(preview_process.floating_registers.data());
-        aarch64::aarch64_restore_floating_context(next_process.floating_registers.data());
-
         auto next_root = kernel::convert_slot_data_to_page_table(next_process.root_address_space.data);
         if (!next_root.address)
         {
@@ -107,9 +105,29 @@ namespace a9n::hal
         }
     }
 
-    hal_result configure_floating_context(a9n::kernel::floating_context &context)
+    hal_result init_floating_context(a9n::kernel::floating_context &context)
     {
         liba9n::std::memset(&context, 0, sizeof(context));
+        return {};
+    }
+
+    hal_result switch_floating_context(
+        a9n::kernel::floating_context &previous, a9n::kernel::floating_context &next
+    )
+    {
+        aarch64::switch_floating_context(previous, next);
+        return {};
+    }
+
+    hal_result restore_floating_context(a9n::kernel::floating_context &context)
+    {
+        aarch64::restore_floating_context(context);
+        return {};
+    }
+
+    hal_result configure_floating_context([[maybe_unused]] a9n::kernel::process &target, bool use_fpu)
+    {
+        aarch64::configure_floating_access(use_fpu);
         return {};
     }
 

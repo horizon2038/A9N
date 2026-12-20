@@ -1,4 +1,5 @@
 #include <hal/aarch64/arch/cpu.hpp>
+#include <hal/aarch64/arch/floating_point.hpp>
 #include <hal/aarch64/interrupt/interrupt.hpp>
 #include <hal/aarch64/platform.hpp>
 #include <hal/interface/cpu.hpp>
@@ -54,10 +55,7 @@ namespace a9n::hal::aarch64
         asm volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
         asm volatile("mrs %0, CurrentEL" : "=r"(current_el));
 
-        a9n::word cpacr {};
-        asm volatile("mrs %0, cpacr_el1" : "=r"(cpacr));
-        cpacr |= 3ULL << 20;
-        asm volatile("msr cpacr_el1, %0; isb" : : "r"(cpacr) : "memory");
+        configure_floating_access(false);
         asm volatile("msr vbar_el1, %0; isb" : : "r"(aarch64_exception_vectors) : "memory");
         a9n::kernel::utility::logger::printh(
             "AArch64 core state: MPIDR=0x%016llx, EL=%llu, VBAR_EL1=0x%016llx\n",

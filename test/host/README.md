@@ -1,3 +1,27 @@
+# Floating-point access and switching
+
+```sh
+sh test/host/run-floating-configuration.sh
+sh test/host/run-floating-switch-codegen.sh
+sh test/host/run-pcb-lifecycle.sh
+SANITIZE=1 sh test/host/run-pending-receive.sh
+```
+
+The configuration suite executes the production Kernel switching policy and configuration dispatcher
+with modeled CPU-local floating banks and synchronous CPU calls. It checks
+inactive, local and remote targets, idempotence, saved-state retention and
+unchanged permissions after a failed remote call. The PCB and IPC suites cover
+USE_FPU (bit 10 / MR13), revoke/reset and FPU_UNAVAILABLE (reason 8) delivery to
+the resolver without automatically granting floating access.
+
+The code-generation suite compiles the production Kernel switching policy for
+x86_64 and AArch64. Disabled-to-disabled switches call no HAL operation;
+entering enabled processes only restores their bank, and enabled-to-enabled
+switches call the two-context HAL primitive without updating access controls.
+Hardware traps, privileged state transitions and real register
+isolation still require QEMU or physical-machine validation. Host models and
+object-code checks do not execute those operations.
+
 # x86_64 boot direct map
 
 ```sh

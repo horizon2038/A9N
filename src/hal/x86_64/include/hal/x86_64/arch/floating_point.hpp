@@ -2,6 +2,7 @@
 #define A9N_HAL_X86_64_FLOATING_POINT_HPP
 
 #include <kernel/process/process.hpp>
+#include <hal/x86_64/arch/control_register.hpp>
 
 namespace a9n::hal::x86_64
 {
@@ -21,7 +22,96 @@ namespace a9n::hal::x86_64
         inline constexpr uint64_t PKRU     = 1 << 9;
     };
 
-    // helper for floating context
+    alignas(64) inline a9n::kernel::floating_context initial_floating_context {};
+
+    inline void configure_floating_access(bool use_fpu);
+    inline void init_floating_context_template(void);
+    inline void reset_floating_unit(void);
+    inline void x_save_opt(a9n::kernel::floating_context *context, uint64_t mask);
+    inline void x_restore(a9n::kernel::floating_context *context, uint64_t mask);
+    inline uint64_t x_get_cr0(void);
+    inline uint64_t x_get_bitmap(uint32_t index);
+    inline void x_set_bitmap(uint32_t index, uint64_t value);
+
+    inline void configure_floating_mode(void)
+    {
+        // XSAVE/XRSTOR themselves require TS=0. Establish the same disabled
+        // state on every CPU before the first process is dispatched.
+        _write_cr0(
+            (_read_cr0() & ~(cr0_flag::EMULATION | cr0_flag::TASK_SWITCHED))
+            | cr0_flag::MONITOR_COPROCESSOR
+        );
+        uint64_t mask
+            // = x_get_cr0()     // :)
+            = x_cr0_flag::X87 // always must be set
+            | x_cr0_flag::SSE // mxcsr and xmm
+            | x_cr0_flag::AVX // ymm
+            ;
+
+        x_set_bitmap(0, mask);
+
+        x_save_mask = x_get_cr0();
+
+        init_floating_context_template();
+        configure_floating_access(false);
+    }
+
+    inline void init_floating_context(a9n::kernel::floating_context &context)
+    {
+        context = initial_floating_context;
+    }
+
+    inline void switch_floating_context(
+        a9n::kernel::floating_context &previous,
+        a9n::kernel::floating_context &next
+    )
+    {
+        const auto mask = x_save_mask;
+        x_save_opt(&previous, mask);
+        x_restore(&next, mask);
+    }
+
+    inline void restore_floating_context(a9n::kernel::floating_context &context)
+    {
+        x_restore(&context, x_save_mask);
+    }
+
+    inline void configure_floating_access(bool use_fpu)
+    {
+        const auto current = _read_cr0();
+        auto configured = current & ~cr0_flag::TASK_SWITCHED;
+        if (!use_fpu)
+        {
+            // MP makes WAIT/FWAIT obey TS as well as x87/MMX/SSE/AVX operations.
+            configured = current | cr0_flag::TASK_SWITCHED | cr0_flag::MONITOR_COPROCESSOR;
+        }
+        if (configured != current)
+        {
+            _write_cr0(configured);
+        }
+    }
+
+    // Native state-operation helpers.
+    inline void init_floating_context_template(void)
+    {
+        // XCR0 / x_save_mask configured first
+        reset_floating_unit();
+        x_save_opt(&initial_floating_context, x_save_mask);
+    }
+
+    inline void reset_floating_unit(void)
+    {
+        alignas(16) static constexpr uint32_t DEFAULT_MXCSR = 0x1F80;
+
+        asm volatile(
+            "finit\n"
+            "ldmxcsr %0\n"
+            :
+            : "m"(DEFAULT_MXCSR)
+            : "memory"
+        );
+    }
+
     inline void x_save(a9n::kernel::floating_context *context, uint64_t mask)
     {
         asm volatile(
@@ -56,24 +146,6 @@ namespace a9n::hal::x86_64
         );
     }
 
-    inline uint64_t x_get_bitmap(uint32_t index)
-    {
-        uint32_t low;
-        uint32_t high;
-
-        asm volatile("xgetbv" : "=a"(low), "=d"(high) : "c"(index));
-
-        return low | (static_cast<uint64_t>(high) << 32);
-    }
-
-    inline void x_set_bitmap(uint32_t index, uint64_t value)
-    {
-        uint32_t low  = value & 0xFFFF'FFFF;
-        uint32_t high = (value >> 32) & 0xFFFF'FFFF;
-
-        asm volatile("xsetbv" : : "a"(low), "c"(index), "d"(high));
-    }
-
     inline uint64_t x_get_cr0(void)
     {
         return x_get_bitmap(0);
@@ -84,63 +156,22 @@ namespace a9n::hal::x86_64
         return x_get_bitmap(1);
     }
 
-    alignas(64) inline a9n::kernel::floating_context initial_floating_context {};
-
-    inline void reset_floating_unit(void)
+    inline void x_set_bitmap(uint32_t index, uint64_t value)
     {
-        alignas(16) static constexpr uint32_t DEFAULT_MXCSR = 0x1F80;
+        uint32_t low  = value & 0xFFFF'FFFF;
+        uint32_t high = (value >> 32) & 0xFFFF'FFFF;
 
-        asm volatile(
-            "finit\n"
-            "ldmxcsr %0\n"
-            :
-            : "m"(DEFAULT_MXCSR)
-            : "memory"
-        );
+        asm volatile("xsetbv" : : "a"(low), "c"(index), "d"(high));
     }
 
-    inline void init_floating_context_template(void)
+    inline uint64_t x_get_bitmap(uint32_t index)
     {
-        // XCR0 / x_save_mask configured first
-        reset_floating_unit();
-        x_save_opt(&initial_floating_context, x_save_mask);
-    }
+        uint32_t low;
+        uint32_t high;
 
-    inline void configure_floating_mode(void)
-    {
-        uint64_t mask
-            // = x_get_cr0()     // :)
-            = x_cr0_flag::X87 // always must be set
-            | x_cr0_flag::SSE // mxcsr and xmm
-            | x_cr0_flag::AVX // ymm
-            ;
+        asm volatile("xgetbv" : "=a"(low), "=d"(high) : "c"(index));
 
-        x_set_bitmap(0, mask);
-
-        x_save_mask = x_get_cr0();
-
-        init_floating_context_template();
-    }
-
-    inline void configure_floating_context(a9n::kernel::floating_context &context)
-    {
-        context = initial_floating_context;
-    }
-
-    inline void switch_floating_context(
-        a9n::kernel::floating_context &preview,
-        a9n::kernel::floating_context &next
-    )
-    {
-        const auto mask = x_save_mask;
-
-        if (mask == 0)
-        {
-            return;
-        }
-
-        x_save_opt(&preview, mask);
-        x_restore(&next, mask);
+        return low | (static_cast<uint64_t>(high) << 32);
     }
 }
 

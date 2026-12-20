@@ -79,7 +79,7 @@ namespace a9n::hal
     a9n::word core_count() { return 4; }
     liba9n::result<a9n::word, hal_error> current_core_number() { return a9n::word { 0 }; }
     hal_result init_hardware_context(cpu_mode, hardware_context &) { return {}; }
-    hal_result configure_floating_context(floating_context &) { return {}; }
+    hal_result init_floating_context(floating_context &) { return {}; }
     bool is_valid_user_address(a9n::word) { return true; }
     hal_result configure_general_register(process &, register_type, a9n::word) { abort(); }
     void restart_syscall(process &target) { target.registers[15] -= 2; }
@@ -543,6 +543,8 @@ static void suspend_and_resume_fault_ipc()
     CHECK(target.status == process_status::READY);
 }
 
+static void floating_fault_ipc();
+
 int main()
 {
     // Use the wire operation numbers through execute(), not private helpers.
@@ -564,5 +566,46 @@ int main()
     suspend_cancels_real_queues();
     suspend_preserves_incoming_reply();
     suspend_and_resume_fault_ipc();
+    floating_fault_ipc();
     puts("PASS: Receive/Reply-Receive, quantum, queued cancellation, independent replies and Port reuse");
+}
+
+static void floating_fault_ipc()
+{
+    static_assert(static_cast<a9n::word>(fault_type::ARCHITECTURE) == 7);
+    static_assert(static_cast<a9n::word>(fault_type::FPU_UNAVAILABLE) == 8);
+    test_process client, resolver;
+    test_endpoint endpoint;
+    client.core.fault_reason = fault_type::FPU_UNAVAILABLE;
+    client.core.fault_code = 7;
+    client.core.arch_fault_code = 0x1c000000;
+    client.core.registers[15] = 0x4000;
+    CHECK(endpoint.port.operation_fault_call(client.core, endpoint.slot));
+    CHECK(endpoint.invoke(resolver, 2));
+    CHECK(resolver.buffer.messages[4] == 8);
+    CHECK(resolver.buffer.messages[5] == 0x4000);
+    CHECK(resolver.buffer.messages[6] == 0x1c000000);
+    CHECK(((resolver.buffer.messages[2] >> 13) & 3) == 1); // FAULT source
+    CHECK(resolver.core.destination_reply_target == &client.core);
+    CHECK(!client.core.use_fpu); // Delivery must not grant FPU access.
+}
+
+namespace a9n::hal
+{
+    hal_result switch_floating_context(floating_context &, floating_context &) { return {}; }
+
+    hal_result restore_floating_context(floating_context &) { return {}; }
+
+    hal_result configure_floating_context(process &, bool)
+    {
+        return {};
+    }
+}
+
+namespace a9n::kernel
+{
+    hal::hal_result call_on_cpu(a9n::word, hal::remote_operation operation, void *argument)
+    {
+        return operation(argument);
+    }
 }

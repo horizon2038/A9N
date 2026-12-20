@@ -28,13 +28,8 @@ namespace a9n::hal::x86_64
 // interface implementation
 namespace a9n::hal
 {
-    hal_result switch_context(a9n::kernel::process &preview_process, a9n::kernel::process &next_process)
+    hal_result switch_context([[maybe_unused]] a9n::kernel::process &preview_process, a9n::kernel::process &next_process)
     {
-        x86_64::switch_floating_context(
-            preview_process.floating_registers,
-            next_process.floating_registers
-        );
-
         // tls switch
         x86_64::write_fs_base(next_process.registers[x86_64::register_index::FS_BASE]);
         x86_64::write_user_gs_base(next_process.registers[x86_64::register_index::GS_BASE]);
@@ -143,9 +138,29 @@ namespace a9n::hal
         return {};
     }
 
-    hal_result configure_floating_context(a9n::kernel::floating_context &context)
+    hal_result init_floating_context(a9n::kernel::floating_context &context)
     {
-        x86_64::configure_floating_context(context);
+        x86_64::init_floating_context(context);
+        return {};
+    }
+
+    hal_result switch_floating_context(
+        a9n::kernel::floating_context &previous, a9n::kernel::floating_context &next
+    )
+    {
+        x86_64::switch_floating_context(previous, next);
+        return {};
+    }
+
+    hal_result restore_floating_context(a9n::kernel::floating_context &context)
+    {
+        x86_64::restore_floating_context(context);
+        return {};
+    }
+
+    hal_result configure_floating_context([[maybe_unused]] a9n::kernel::process &target, bool use_fpu)
+    {
+        x86_64::configure_floating_access(use_fpu);
         return {};
     }
 

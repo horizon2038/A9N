@@ -16,6 +16,7 @@
 #include <kernel/ipc/ipc_buffer.hpp>
 #include <kernel/memory/memory.hpp>
 #include <kernel/process/process.hpp>
+#include <kernel/process/floating_context.hpp>
 #include <kernel/process/process_manager.hpp>
 #include <kernel/types.hpp>
 
@@ -509,7 +510,14 @@ namespace a9n::kernel
         // init hardware contexts
         logger::printk("Initializing hardware context for init process ...\n");
         hal::init_hardware_context(hal::cpu_mode::USER, pcb.component.process_core.registers);
-        hal::configure_floating_context(pcb.component.process_core.floating_registers);
+        hal::init_floating_context(pcb.component.process_core.floating_registers);
+        // Preserve the bootstrap process's existing FP/SIMD environment. New
+        // PCBs remain disabled until explicitly configured by user space.
+        auto floating_result = a9n::kernel::configure_floating_context(pcb.component.process_core, true);
+        if (!floating_result)
+        {
+            return convert_hal_to_kernel_error(floating_result.unwrap_error());
+        }
         hal::configure_general_register(
             pcb.component.process_core,
             hal::register_type::INSTRUCTION_POINTER,

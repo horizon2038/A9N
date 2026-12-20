@@ -15,7 +15,7 @@ PCBに対する操作は，PCB SlotのRightsを検査しない．PCB Capability�
 == Operation Summary
 
 #operations(
-  [`CONFIGURE = 1`], [`MR2 = configuration info` \ `MR3..MR12 = fields`], [Bit Maskで選択したPCB Fieldを順番に設定する．複数Fieldの更新はAtomicではない．], [`INVALID_DESCRIPTOR`，`ILLEGAL_OPERATION`，`INVALID_ARGUMENT`，`FATAL`．],
+  [`CONFIGURE = 1`], [`MR2 = configuration info` \ `MR3..MR13 = fields`], [Bit Maskで選択したPCB Fieldを順番に設定する．複数Fieldの更新はAtomicではない．], [`INVALID_DESCRIPTOR`，`ILLEGAL_OPERATION`，`INVALID_ARGUMENT`，`FATAL`．],
   [`READ_REGISTER = 2`], [`MR2 = register count`], [Hardware Contextの先頭から`register_count` Wordを`MR3..`へ返す．], [`INVALID_ARGUMENT`，`FATAL`．],
   [`WRITE_REGISTER = 3`], [`MR2 = register count` \ `MR3.. = values`], [Hardware Contextの先頭から`register_count` Wordを書き換える．], [`INVALID_ARGUMENT`，`FATAL`．],
   [`RESUME = 4`], [追加引数なし．], [自身の待機・古いFaultを解除し，設定済みContextのまま`READY`へ設定してAffinity先CoreのReady Queueへ追加する．], [`INVALID_ARGUMENT`，`FATAL`．],
@@ -24,7 +24,7 @@ PCBに対する操作は，PCB SlotのRightsを検査しない．PCB Capability�
 
 == CONFIGURE
 
-`configuration_info`でBitが1になっているFieldだけを更新する．カーネルはBit 0からBit 9の順に処理する．途中でErrorが発生しても，更新済みのFieldは元に戻らない．
+`configuration_info`でBitが1になっているFieldだけを更新する．カーネルはBit 0からBit 10の順に処理する．途中でErrorが発生しても，更新済みのFieldは元に戻らない．
 
 Descriptorを受け取るFieldでは，呼出しProcessのRoot Capability Nodeを起点として，Descriptorによって対象Capability Slotを探索する．探索したSlotのTypeを検査した後，CapabilityをPCB内部SlotへCopyする．
 
@@ -41,6 +41,7 @@ Descriptorを受け取るFieldでは，呼出しProcessのRoot Capability Node�
   [`7`], [`thread_local_base`], [`MR10`], [HALがUser Addressとして受理する値をThread-local Baseへ設定する．対応するHardware ContextはアーキテクチャごとのABIが定める．],
   [`8`], [`priority`], [`MR11`], [0以上32未満のPriorityを設定する．大きい値ほど高Priorityである．],
   [`9`], [`affinity`], [`MR12`], [Logical CPU Core Indexを設定する．`core_count()`以上の値，READY Processまたは実行中Processの別Coreへの変更は`INVALID_ARGUMENT`となる．],
+  [`10`], [`use_fpu`], [`MR13`], [0はFPU/SIMDを禁止し，0以外は許可する．新規PCBとIDLEでは禁止，Initは許可する．禁止Process間の切替はFPU操作を行わない．実行中対象はそのCPUで同期更新し，無効化前の保存状態を再許可時に復元する．],
 )
 
 #figure(
@@ -56,7 +57,8 @@ Descriptorを受け取るFieldでは，呼出しProcessのRoot Capability Node�
       15,
       text-size: 8pt,
     ),
-    bits(6)[RESERVED],
+    bits(5)[RESERVED],
+    flag[USE~FPU],
     flag[CPU~AFFINITY],
     flag[PRIORITY],
     flag[THREAD‑LOCAL~BASE],
@@ -72,7 +74,7 @@ Descriptorを受け取るFieldでは，呼出しProcessのRoot Capability Node�
   caption: [`configuration_info`下位16 bitの配置],
 )
 
-Bit 10以降はカーネルが解釈しない．ユーザ空間は未使用Bitを0にする必要がある．
+Bit 11以降はカーネルが解釈しない．ユーザ空間は未使用Bitを0にする必要がある．
 
 `CONFIGURE`は，Instruction Pointer，Stack Pointer，Thread-local Baseに対応するPageがMap済みかを検査しない．HALのAddress検査も，数値の範囲だけを確認する．受理される範囲はアーキテクチャごとのABIに記載する．
 

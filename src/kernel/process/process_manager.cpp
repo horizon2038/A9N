@@ -5,6 +5,7 @@
 #include <kernel/kernel_result.hpp>
 #include <kernel/memory/memory.hpp>
 #include <kernel/process/cpu.hpp>
+#include <kernel/process/floating_context.hpp>
 #include <kernel/process/process.hpp>
 #include <kernel/process/scheduler.hpp>
 #include <kernel/utility/logger.hpp>
@@ -24,20 +25,9 @@ namespace a9n::kernel
         process idle_context {};
         alignas(a9n::PAGE_SIZE) liba9n::std::array<uint8_t, a9n::PAGE_SIZE> idle_address_space_storage;
 
-        inline kernel_result configure_idle(process &target, a9n::word core_number)
-        {
-            target.registers          = idle_context.registers;
-            target.floating_registers = idle_context.floating_registers;
-            target.quantum            = QUANTUM_MAX;
-            target.priority           = 0;
-            target.core_affinity      = core_number;
-            target.status             = process_status::IDLE;
+        hal::hal_result switch_process_context(process &previous, process &next);
 
-            return try_configure_address_space_slot(
-                target.root_address_space,
-                convert_slot_data_to_page_table(idle_context.root_address_space.data)
-            );
-        }
+        inline kernel_result configure_idle(process &target, a9n::word core_number);
 
     }
 
@@ -47,7 +37,11 @@ namespace a9n::kernel
             .and_then(
                 [](void) -> hal::hal_result
                 {
-                    return a9n::hal::configure_floating_context(idle_context.floating_registers);
+                    return a9n::hal::init_floating_context(detail::disabled_floating_context)
+                        .transform([]()
+                        {
+                            idle_context.floating_registers = detail::disabled_floating_context;
+                        });
                 }
             )
             .transform_error(convert_hal_to_kernel_error)
@@ -160,8 +154,13 @@ namespace a9n::kernel
                     local_variable->current_process = next_process;
 
                     utility::logger::printk("Switching to user ...\n");
-                    a9n::hal::switch_context(*next_process, *next_process); // *preview_process* is
-                                                                            // not used (stub)
+                    // No user floating state exists yet. Do not save the CPU's
+                    // bootstrap bank over the first process's initialized bank.
+                    auto switched = switch_process_context(idle_process, *next_process);
+                    if (!switched)
+                    {
+                        return switched;
+                    }
                     a9n::hal::restore_context(a9n::hal::cpu_mode::USER);
 
                     return {};
@@ -202,7 +201,7 @@ namespace a9n::kernel
                         = local_variable->current_process ?
                             *local_variable->current_process :
                             idle_process;
-                    return a9n::hal::switch_context(previous_process, idle_process)
+                    return switch_process_context(previous_process, idle_process)
                         .transform_error(convert_hal_to_kernel_error)
                         .and_then(
                             [&](void) -> kernel_result
@@ -248,7 +247,7 @@ namespace a9n::kernel
                     local_variable.current_process = next_process;
                     local_variable.is_idle         = false;
 
-                    return a9n::hal::switch_context(preview_process, *next_process);
+                    return switch_process_context(preview_process, *next_process);
                 }
             )
             .or_else(
@@ -288,7 +287,7 @@ namespace a9n::kernel
         local_variable.current_process  = &target_process;
         local_variable.is_idle          = false;
 
-        return a9n::hal::switch_context(preview_process, target_process)
+        return switch_process_context(preview_process, target_process)
             .transform_error(convert_hal_to_kernel_error);
     }
 
@@ -329,7 +328,7 @@ namespace a9n::kernel
                     local_variable.is_idle          = false;
 
                     DEBUG_LOG("Switching directly to process %p ...", next_process);
-                    return a9n::hal::switch_context(preview_process, *next_process);
+                    return switch_process_context(preview_process, *next_process);
                 }
             )
             .transform_error(convert_hal_to_kernel_error);
@@ -577,6 +576,35 @@ namespace a9n::kernel
                     return current_manager.try_schedule_and_switch(local_variable);
                 }
             );
+    }
+
+    namespace
+    {
+        hal::hal_result switch_process_context(process &previous, process &next)
+        {
+            auto floating = a9n::kernel::switch_floating_context(previous, next);
+            if (!floating)
+            {
+                return floating;
+            }
+            return a9n::hal::switch_context(previous, next);
+        }
+
+        inline kernel_result configure_idle(process &target, a9n::word core_number)
+        {
+            target.registers          = idle_context.registers;
+            target.floating_registers = idle_context.floating_registers;
+            target.use_fpu            = false;
+            target.quantum            = QUANTUM_MAX;
+            target.priority           = 0;
+            target.core_affinity      = core_number;
+            target.status             = process_status::IDLE;
+
+            return try_configure_address_space_slot(
+                target.root_address_space,
+                convert_slot_data_to_page_table(idle_context.root_address_space.data)
+            );
+        }
     }
 
 }

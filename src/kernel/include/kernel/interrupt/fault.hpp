@@ -15,6 +15,7 @@ namespace a9n::kernel
         INVALID_KERNEL_CALL, // for emulation
         FATAL,               // unrecoverable
         ARCHITECTURE,
+        FPU_UNAVAILABLE, // FP/SIMD execution while disabled
     };
 
     inline const char *fault_type_to_string(fault_type type)
@@ -44,6 +45,9 @@ namespace a9n::kernel
 
             case fault_type::ARCHITECTURE :
                 return "ARCHITECTURE";
+
+            case fault_type::FPU_UNAVAILABLE :
+                return "FPU_UNAVAILABLE";
 
             default :
                 return "UNKNOWN";
@@ -126,6 +130,10 @@ namespace a9n::kernel
             MESSAGE_LENGTH,
         };
     }
+
+    // FPU faults carry the same PC + architecture-code payload, with a
+    // distinct FAULT_REASON. Existing fault numbers and layouts stay stable.
+    namespace fault_fpu_unavailable_index = fault_architecture_index;
 }
 
 #endif

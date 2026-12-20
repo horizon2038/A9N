@@ -266,9 +266,12 @@ namespace a9n::hal::x86_64
                     error_code = irq_number;
                     break;
 
+                case exception_type::DEVICE_NOT_AVAILABLE :
+                    fault = a9n::kernel::fault_type::FPU_UNAVAILABLE;
+                    break;
+
                 case exception_type::NMI :
                 case exception_type::BOUND_RANGE_EXCEEDED :
-                case exception_type::DEVICE_NOT_AVAILABLE :
                 case exception_type::DOUBLE_FAULT :
                 case exception_type::COPROCESSOR_SEGMENT_OVERRUN :
                 case exception_type::INVALID_TSS :

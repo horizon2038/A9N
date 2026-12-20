@@ -51,6 +51,9 @@ namespace a9n::kernel
         process  *next { nullptr };
         bool      is_in_ready_queue { false };
 
+        // for fpu switching
+        bool use_fpu { false };
+
         // for fault handling
         fault_type           fault_reason { fault_type::NONE };
         a9n::sword           fault_code;
@@ -117,7 +120,6 @@ namespace a9n::kernel
 
         // tag for debugging
         char name[PROCESS_NAME_MAX];
-
     };
 
     static_assert(sizeof(process) <= 4096);

@@ -1328,6 +1328,7 @@ namespace a9n::kernel
 
                     break;
                 }
+            case fault_type::FPU_UNAVAILABLE :
             case fault_type::ARCHITECTURE :
                 {
                     auto info = make_message_info(fault_architecture_index::MESSAGE_LENGTH);
@@ -1344,7 +1345,7 @@ namespace a9n::kernel
                         0,                                                // error_code
                         info.data,                                        // message_info
                         sender.identifier_when_blocked,                   // identifier
-                        static_cast<a9n::word>(fault_type::ARCHITECTURE), // fault_reason
+                        static_cast<a9n::word>(sender.fault_reason),        // fault_reason
                         fault_pc,                                         // fault_program_counter
                         sender.arch_fault_code // architecture_fault_code; for x86, it's the
                                                // content of the machine check error code

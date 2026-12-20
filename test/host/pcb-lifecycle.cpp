@@ -26,6 +26,8 @@ namespace
     unsigned scheduled = 0;
     a9n::word failed_result_register = ~a9n::word { 0 };
     bool failed_detach = false;
+    bool failed_floating = false;
+    unsigned floating_configurations = 0;
     a9n::word checksum = 1469598103934665603;
     unsigned cases = 0;
     void record(a9n::word value) { checksum = (checksum ^ value) * 1099511628211; }
@@ -76,7 +78,7 @@ namespace a9n::hal
         return messages[index];
     }
     hal_result init_hardware_context(cpu_mode, hardware_context &) { record(200); return {}; }
-    hal_result configure_floating_context(floating_context &) { record(201); return {}; }
+    hal_result init_floating_context(floating_context &) { record(201); return {}; }
     bool is_valid_user_address(a9n::virtual_address value) { return value < (a9n::word { 1 } << 47); }
     hal_result configure_general_register(process &, register_type type, a9n::word value)
     {
@@ -356,6 +358,37 @@ int main()
     CHECK(cases == expected_cases);
     CHECK(checksum == expected_trace);
     printf("PCB configuration/reclamation: cases=%u trace=%llu PASS\n", cases, static_cast<unsigned long long>(checksum));
+    {
+        process_control_block pcb;
+        capability_slot self {};
+        CHECK(!pcb.process_core.use_fpu);
+        cpu_local_variables[0].current_process = &pcb.process_core;
+        messages[2] = a9n::word { 1 } << 10; // CONFIGURE USE_FPU wire bit
+        messages[13] = 1;
+        failed_read = ~a9n::word { 0 };
+        const auto before = floating_configurations;
+        CHECK(pcb.operation_configure(owner, self));
+        CHECK(pcb.process_core.use_fpu && floating_configurations == before + 1);
+        messages[13] = 0;
+        failed_floating = true;
+        auto failed = pcb.operation_configure(owner, self);
+        CHECK(!failed && failed.unwrap_error() == capability_error::FATAL);
+        CHECK(pcb.process_core.use_fpu);
+        failed_floating = false;
+        CHECK(pcb.operation_configure(owner, self));
+        CHECK(!pcb.process_core.use_fpu);
+        messages[13] = 42;
+        CHECK(pcb.operation_configure(owner, self));
+        CHECK(pcb.process_core.use_fpu);
+        CHECK(pcb.revoke(self));
+        CHECK(!pcb.process_core.use_fpu);
+        failed_read = 13;
+        CHECK(!pcb.operation_configure(owner, self));
+        CHECK(!pcb.process_core.use_fpu);
+        failed_read = ~a9n::word { 0 };
+        messages[2] = 0;
+        cpu_local_variables[0].current_process = nullptr;
+    }
     // SUSPEND must reach the same synchronous stop routine as revoke, including
     // for a running remote target. The helper's ACK protocol is tested separately.
     {
@@ -435,6 +468,7 @@ int main()
     const fault_type faults[] {
         fault_type::INVALID_KERNEL_CALL, fault_type::MEMORY,
         fault_type::INVALID_INSTRUCTION, fault_type::INVALID_ARITHMETIC,
+        fault_type::FPU_UNAVAILABLE,
     };
     for (auto fault : faults)
     {
@@ -529,4 +563,29 @@ int main()
         CHECK(target.registers[15] == 0x4002 && restarted_syscalls == before);
     }
     puts("PCB suspend continuation: native cancellation, fault argument preservation, retries, incoming replies and explicit Resume context PASS");
+}
+
+namespace a9n::hal
+{
+    hal_result switch_floating_context(floating_context &, floating_context &) { return {}; }
+
+    hal_result restore_floating_context(floating_context &) { return {}; }
+
+    hal_result configure_floating_context(process &, bool)
+    {
+        ++floating_configurations;
+        if (failed_floating)
+        {
+            return hal_error::TRY_AGAIN;
+        }
+        return {};
+    }
+}
+
+namespace a9n::kernel
+{
+    hal::hal_result call_on_cpu(a9n::word, hal::remote_operation operation, void *argument)
+    {
+        return operation(argument);
+    }
 }

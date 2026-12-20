@@ -29,7 +29,18 @@ namespace a9n::hal
     hal_result        restore_context(cpu_mode current_mode);
     [[noreturn]] void idle(void);
     hal_result        init_hardware_context(cpu_mode mode, a9n::kernel::hardware_context &context);
-    hal_result        configure_floating_context(a9n::kernel::floating_context &context);
+    hal_result        init_floating_context(a9n::kernel::floating_context &context);
+
+    // Native operations on this CPU. The Kernel selects the banks and ensures
+    // floating access is enabled before invoking state instructions.
+    hal_result switch_floating_context(
+        a9n::kernel::floating_context &previous, a9n::kernel::floating_context &next
+    );
+    hal_result restore_floating_context(a9n::kernel::floating_context &context);
+
+    // Controls this CPU's access for the selected process. Does not mutate
+    // use_fpu, transfer banks, schedule, or dispatch a remote call.
+    hal_result configure_floating_context(a9n::kernel::process &target, bool use_fpu);
 
     // The syscall has not been executed, or its fault IPC was cancelled.
     // Called only on a stopped context; ordinary entry/return paths do not use it.

@@ -171,6 +171,7 @@ Fault Messageの共通Headerは次の通りである．`message_info.source`は`
   [`INVALID_ARITHMETIC`], [`MR5 = program counter`，`MR6 = architecture fault code`．],
   [`INVALID_KERNEL_CALL`], [`MR5 = program counter`，`MR6 = kernel call number`，`MR7.. = hardware context`．Contextの長さと並びはアーキテクチャごとのABIが定める．],
   [`ARCHITECTURE`], [`MR5 = program counter`，`MR6 = architecture fault code`．],
+  [`FPU_UNAVAILABLE = 8`], [`MR5 = program counter`，`MR6 = architecture fault code`．FPU使用禁止中のx86_64 `#NM`またはAArch64 FP/SIMDアクセスTrap．自動Enableしない．],
 )
 
 `INVALID_KERNEL_CALL`へのReplyでは，Resolverから返されたHardware ContextがFaultを起こしたProcessへ適用される．Hardware Contextの書換えはPrivilege境界に影響するため，Resolverはアーキテクチャごとの制約を満たす値だけを返す必要がある．

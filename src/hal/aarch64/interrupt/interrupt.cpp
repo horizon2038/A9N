@@ -190,6 +190,9 @@ namespace a9n::hal::aarch64
                 case 0x00 : // Unknown reason generally represents an undefined instruction.
                     fault = a9n::kernel::fault_type::INVALID_INSTRUCTION;
                     break;
+                case 0x07 : // Trapped FP/Advanced SIMD access from EL0.
+                    fault = a9n::kernel::fault_type::FPU_UNAVAILABLE;
+                    break;
                 default :
                     break;
             }

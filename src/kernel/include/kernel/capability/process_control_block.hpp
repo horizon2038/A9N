@@ -33,6 +33,7 @@ namespace a9n::kernel
             THREAD_LOCAL_BASE   = a9n::word { 1 } << 7,
             PRIORITY            = a9n::word { 1 } << 8,
             AFFINITY            = a9n::word { 1 } << 9,
+            USE_FPU             = a9n::word { 1 } << 10,
         };
 
         struct configuration_info
@@ -83,6 +84,7 @@ namespace a9n::kernel
 
             PRIORITY,
             AFFINITY, // SMP only
+            USE_FPU,
         };
 
         enum operation_read_write_register_index : a9n::word

@@ -8,6 +8,7 @@
 #include <kernel/ipc/ipc_buffer.hpp>
 #include <kernel/memory/memory.hpp>
 #include <kernel/process/cpu.hpp>
+#include <kernel/process/floating_context.hpp>
 #include <kernel/process/process.hpp>
 #include <kernel/process/process_manager.hpp>
 #include <kernel/process/reclamation.hpp>
@@ -39,7 +40,7 @@ namespace a9n::kernel
     {
         // init hardware-specific contexts
         hal::init_hardware_context(hal::cpu_mode::USER, process_core.registers);
-        hal::configure_floating_context(process_core.floating_registers);
+        hal::init_floating_context(process_core.floating_registers);
     }
 
     capability_result process_control_block::execute(process &owner, capability_slot &self)
@@ -90,20 +91,26 @@ namespace a9n::kernel
         // Apply capability bindings in ABI order, stopping at the first failure.
         struct capability_configuration
         {
-            configuration_flag flag;
+            configuration_flag        flag;
             operation_configure_index message_index;
             capability_result (process_control_block::*configure)(process &, a9n::capability_descriptor);
         };
+
         static constexpr capability_configuration capability_configurations[] {
-            { configuration_flag::ADDRESS_SPACE, ADDRESS_SPACE_DESCRIPTOR,
+            { configuration_flag::ADDRESS_SPACE,
+              ADDRESS_SPACE_DESCRIPTOR,
               &process_control_block::configure_address_space },
-            { configuration_flag::ROOT_NODE, ROOT_NODE_DESCRIPTOR,
+            { configuration_flag::ROOT_NODE,
+              ROOT_NODE_DESCRIPTOR,
               &process_control_block::configure_root_node },
-            { configuration_flag::FRAME_IPC_BUFFER, FRAME_IPC_BUFFER_DESCRIPTOR,
+            { configuration_flag::FRAME_IPC_BUFFER,
+              FRAME_IPC_BUFFER_DESCRIPTOR,
               &process_control_block::configure_frame_ipc_buffer },
-            { configuration_flag::NOTIFICATION_PORT, NOTIFICATION_PORT_DESCRIPTOR,
+            { configuration_flag::NOTIFICATION_PORT,
+              NOTIFICATION_PORT_DESCRIPTOR,
               &process_control_block::configure_notification_port },
-            { configuration_flag::IPC_PORT_RESOLVER, IPC_PORT_RESOLVER,
+            { configuration_flag::IPC_PORT_RESOLVER,
+              IPC_PORT_RESOLVER,
               &process_control_block::configure_ipc_port_resolver },
         };
 
@@ -129,19 +136,26 @@ namespace a9n::kernel
 
         struct register_configuration
         {
-            configuration_flag flag;
+            configuration_flag        flag;
             operation_configure_index message_index;
-            a9n::hal::register_type register_type;
-            capability_error invalid_address_error;
+            a9n::hal::register_type   register_type;
+            capability_error          invalid_address_error;
         };
+
         // Preserve the ABI's FATAL error for invalid TLS, unlike IP/SP.
         static constexpr register_configuration register_configurations[] {
-            { configuration_flag::INSTRUCTION_POINTER, INSTRUCTION_POINTER,
-              a9n::hal::register_type::INSTRUCTION_POINTER, capability_error::ILLEGAL_OPERATION },
-            { configuration_flag::STACK_POINTER, STACK_POINTER,
-              a9n::hal::register_type::STACK_POINTER, capability_error::ILLEGAL_OPERATION },
-            { configuration_flag::THREAD_LOCAL_BASE, THREAD_LOCAL_BASE,
-              a9n::hal::register_type::THREAD_LOCAL_BASE, capability_error::FATAL },
+            { configuration_flag::INSTRUCTION_POINTER,
+              INSTRUCTION_POINTER,
+              a9n::hal::register_type::INSTRUCTION_POINTER,
+              capability_error::ILLEGAL_OPERATION },
+            { configuration_flag::STACK_POINTER,
+              STACK_POINTER,
+              a9n::hal::register_type::STACK_POINTER,
+              capability_error::ILLEGAL_OPERATION },
+            { configuration_flag::THREAD_LOCAL_BASE,
+              THREAD_LOCAL_BASE,
+              a9n::hal::register_type::THREAD_LOCAL_BASE,
+              capability_error::FATAL },
         };
 
         for (const auto &register_setting : register_configurations)
@@ -163,7 +177,9 @@ namespace a9n::kernel
             }
 
             auto configure_result = a9n::hal::configure_general_register(
-                process_core, register_setting.register_type, register_value
+                process_core,
+                register_setting.register_type,
+                register_value
             );
             if (!configure_result)
             {
@@ -210,6 +226,22 @@ namespace a9n::kernel
             }
             process_core.core_affinity = new_affinity;
         }
+
+        if (configuration.contains(configuration_flag::USE_FPU))
+        {
+            auto fpu_result = a9n::hal::get_message_register(owner, USE_FPU);
+            if (!fpu_result)
+            {
+                return capability_error::FATAL;
+            }
+
+            auto configured = a9n::kernel::configure_floating_context(process_core, fpu_result.unwrap() != 0);
+            if (!configured)
+            {
+                return capability_error::FATAL;
+            }
+        }
+
         return {};
     }
 
@@ -568,13 +600,14 @@ namespace a9n::kernel
         // The stop routine changes status; keep only the information needed
         // to complete this cancellation, without per-invocation saved state.
         const auto fault = process_core.fault_reason;
-        const bool native_wait = fault == fault_type::NONE
-            && (process_core.current_ipc_port || process_core.current_notification_port
-                || process_core.source_reply_state == process::source_reply_state_object::WAIT
-                || process_core.status == process_status::BLOCKED_SEND
-                || process_core.status == process_status::BLOCKED_RECEIVE
-                || process_core.status == process_status::BLOCKED_REPLY
-                || process_core.status == process_status::BLOCKED_WAIT);
+        const bool native_wait
+            = fault == fault_type::NONE
+           && (process_core.current_ipc_port || process_core.current_notification_port
+               || process_core.source_reply_state == process::source_reply_state_object::WAIT
+               || process_core.status == process_status::BLOCKED_SEND
+               || process_core.status == process_status::BLOCKED_RECEIVE
+               || process_core.status == process_status::BLOCKED_REPLY
+               || process_core.status == process_status::BLOCKED_WAIT);
 
         auto stopped = stop_process_for_reclamation(process_core);
         if (!stopped)
@@ -592,7 +625,9 @@ namespace a9n::kernel
                 return capability_error::FATAL;
             }
             result = a9n::hal::configure_message_register(
-                process_core, ERROR_CODE, static_cast<a9n::word>(capability_error::ILLEGAL_OPERATION)
+                process_core,
+                ERROR_CODE,
+                static_cast<a9n::word>(capability_error::ILLEGAL_OPERATION)
             );
             if (!result)
             {
@@ -680,10 +715,12 @@ namespace a9n::kernel
         }
 
         a9n::hal::init_hardware_context(hal::cpu_mode::USER, process_core.registers);
-        a9n::hal::configure_floating_context(process_core.floating_registers);
+        a9n::hal::init_floating_context(process_core.floating_registers);
+        process_core.use_fpu = false;
 
         auto &bound_notification = process_core.binded_notification_port;
-        if (bound_notification.type == capability_type::NOTIFICATION_PORT && bound_notification.component)
+        if (bound_notification.type == capability_type::NOTIFICATION_PORT
+            && bound_notification.component)
         {
             auto *bound_port = static_cast<notification_port *>(bound_notification.component);
             bound_port->unbind_process(process_core);
