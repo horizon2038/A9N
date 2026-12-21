@@ -1,8 +1,8 @@
 #ifndef A9N_HAL_X86_64_FLOATING_POINT_HPP
 #define A9N_HAL_X86_64_FLOATING_POINT_HPP
 
-#include <kernel/process/process.hpp>
 #include <hal/x86_64/arch/control_register.hpp>
+#include <kernel/process/process.hpp>
 
 namespace a9n::hal::x86_64
 {
@@ -24,14 +24,14 @@ namespace a9n::hal::x86_64
 
     alignas(64) inline a9n::kernel::floating_context initial_floating_context {};
 
-    inline void configure_floating_access(bool use_fpu);
-    inline void init_floating_context_template(void);
-    inline void reset_floating_unit(void);
-    inline void x_save_opt(a9n::kernel::floating_context *context, uint64_t mask);
-    inline void x_restore(a9n::kernel::floating_context *context, uint64_t mask);
+    inline void     configure_floating_access(bool use_fpu);
+    inline void     init_floating_context_template(void);
+    inline void     reset_floating_unit(void);
+    inline void     x_save_opt(a9n::kernel::floating_context *context, uint64_t mask);
+    inline void     x_restore(a9n::kernel::floating_context *context, uint64_t mask);
     inline uint64_t x_get_cr0(void);
     inline uint64_t x_get_bitmap(uint32_t index);
-    inline void x_set_bitmap(uint32_t index, uint64_t value);
+    inline void     x_set_bitmap(uint32_t index, uint64_t value);
 
     inline void configure_floating_mode(void)
     {
@@ -39,7 +39,7 @@ namespace a9n::hal::x86_64
         // state on every CPU before the first process is dispatched.
         _write_cr0(
             (_read_cr0() & ~(cr0_flag::EMULATION | cr0_flag::TASK_SWITCHED))
-            | cr0_flag::MONITOR_COPROCESSOR
+            | cr0_flag::MONITOR_COPROCESSOR | cr0_flag::NUMERIC_ERROR
         );
         uint64_t mask
             // = x_get_cr0()     // :)
@@ -78,8 +78,8 @@ namespace a9n::hal::x86_64
 
     inline void configure_floating_access(bool use_fpu)
     {
-        const auto current = _read_cr0();
-        auto configured = current & ~cr0_flag::TASK_SWITCHED;
+        const auto current    = _read_cr0();
+        auto       configured = current & ~cr0_flag::TASK_SWITCHED;
         if (!use_fpu)
         {
             // MP makes WAIT/FWAIT obey TS as well as x87/MMX/SSE/AVX operations.
