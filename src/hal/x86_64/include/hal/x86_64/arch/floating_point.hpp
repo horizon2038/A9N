@@ -78,13 +78,15 @@ namespace a9n::hal::x86_64
 
     inline void configure_floating_access(bool use_fpu)
     {
-        const auto current    = _read_cr0();
-        auto       configured = current & ~cr0_flag::TASK_SWITCHED;
-        if (!use_fpu)
+        if (use_fpu)
         {
-            // MP makes WAIT/FWAIT obey TS as well as x87/MMX/SSE/AVX operations.
-            configured = current | cr0_flag::TASK_SWITCHED | cr0_flag::MONITOR_COPROCESSOR;
+            asm volatile("clts" ::: "memory"); // clear TS bit in CR0
+            return;
         }
+
+        const auto current    = _read_cr0();
+        const auto configured = current | cr0_flag::TASK_SWITCHED | cr0_flag::MONITOR_COPROCESSOR;
+
         if (configured != current)
         {
             _write_cr0(configured);
