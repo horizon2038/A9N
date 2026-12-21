@@ -53,6 +53,9 @@ namespace
 
 namespace a9n::hal
 {
+    // Ordinary IPC must never enter fault-reply register validation.
+    bool is_tls_address_register(a9n::word) { abort(); }
+    bool is_valid_user_address(a9n::virtual_address) { abort(); }
     liba9n::result<a9n::word, hal_error> get_message_register(const process &target, a9n::word index)
     {
         return target.buffer->messages[index];

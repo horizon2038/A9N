@@ -4,6 +4,7 @@
 #include <kernel/utility/logger.hpp>
 #include <kernel/process/floating_context.hpp>
 #include <hal/interface/cpu.hpp>
+#include <hal/x86_64/arch/fsgsbase.hpp>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -14,7 +15,8 @@ using namespace a9n::kernel;
 
 namespace
 {
-    a9n::word messages[64] {};
+    ipc_buffer message_buffer {};
+    auto &messages = message_buffer.messages;
     a9n::word failed_read = ~a9n::word { 0 };
     int failed_register = -1;
     int failed_finalizer = -1;
@@ -29,6 +31,8 @@ namespace
     bool failed_detach = false;
     bool failed_floating = false;
     unsigned floating_configurations = 0;
+    a9n::word live_gs = 0, live_fs = 0;
+    bool change_tls_input = false;
     a9n::word checksum = 1469598103934665603;
     unsigned cases = 0;
     void record(a9n::word value) { checksum = (checksum ^ value) * 1099511628211; }
@@ -80,7 +84,14 @@ namespace a9n::hal
     }
     hal_result init_hardware_context(cpu_mode, hardware_context &) { record(200); return {}; }
     hal_result init_floating_context(floating_context &) { record(201); return {}; }
-    bool is_valid_user_address(a9n::virtual_address value) { return value < (a9n::word { 1 } << 47); }
+    namespace x86_64
+    {
+        a9n::virtual_address read_fs_base() { return live_fs; }
+        a9n::virtual_address read_user_gs_base() { return live_gs; }
+        void write_fs_base(a9n::virtual_address value) { live_fs = value; }
+        void write_user_gs_base(a9n::virtual_address value) { live_gs = value; }
+    }
+    bool is_valid_user_address(a9n::virtual_address value) { return value < 0x0000'7fff'ffff'ffffULL; }
     hal_result configure_general_register(process &, register_type type, a9n::word value)
     {
         record(300 + static_cast<unsigned>(type));
@@ -96,6 +107,11 @@ namespace a9n::hal
         if (index == failed_result_register)
         {
             return hal_error::TRY_AGAIN;
+        }
+        if (index >= 3 && index < MESSAGE_REGISTER_COUNT)
+        {
+            messages[index] = value;
+            return {};
         }
         CHECK(index < 2);
         target.registers[4 + index] = value; // x86-64 MR0=RDI, MR1=RSI
@@ -368,6 +384,101 @@ int main()
     {
         process_control_block pcb;
         capability_slot self {};
+        auto &registers = pcb.process_core.registers;
+        constexpr auto size = a9n::hal::HARDWARE_CONTEXT_SIZE;
+        constexpr auto inline_words = a9n::hal::MESSAGE_REGISTER_COUNT - 3;
+        failed_read = ~a9n::word { 0 };
+        for (a9n::word count = 0; count <= size; ++count)
+        {
+            owner.buffer = count > inline_words ? &message_buffer : nullptr;
+            messages[2] = count;
+            for (a9n::word i = 0; i < size; ++i)
+            {
+                registers[i] = 0;
+                messages[3 + i] = 0x100 + i;
+            }
+            CHECK(pcb.operation_write_register(owner, self));
+            for (a9n::word i = 0; i < size; ++i)
+            {
+                CHECK(registers[i] == (i < count ? 0x100 + i : 0));
+                messages[3 + i] = 0;
+            }
+            CHECK(pcb.operation_read_register(owner, self));
+            for (a9n::word i = 0; i < size; ++i)
+            {
+                CHECK(messages[3 + i] == (i < count ? 0x100 + i : 0));
+            }
+        }
+        owner.buffer = nullptr;
+        messages[2] = inline_words + 1;
+        messages[3] = 42;
+        CHECK(!pcb.operation_write_register(owner, self));
+        CHECK(registers[0] == 0x100);
+        CHECK(!pcb.operation_read_register(owner, self));
+        CHECK(messages[3] == 42);
+        messages[2] = inline_words;
+        failed_read = a9n::hal::MESSAGE_REGISTER_COUNT - 1;
+        CHECK(!pcb.operation_write_register(owner, self));
+        CHECK(registers[0] == 0x100);
+        failed_read = ~a9n::word { 0 };
+        messages[2] = size + 1;
+        CHECK(!pcb.operation_write_register(owner, self));
+        CHECK(!pcb.operation_read_register(owner, self));
+        puts("PCB registers: all prefix lengths, missing buffer and failed read PASS");
+    }
+    {
+        process_control_block pcb;
+        capability_slot self {};
+        cpu_local_variables[0].current_process = &pcb.process_core;
+        live_fs = 0x1234;
+        failed_read = ~a9n::word { 0 };
+        owner.buffer = &message_buffer;
+        messages[2] = 21;
+        // Canonical upper-half addresses are not user TLS bases.
+        messages[23] = 0xffff800000000000ULL;
+        auto invalid = pcb.operation_write_register(owner, self);
+        CHECK(!invalid && invalid.unwrap_error() == capability_error::INVALID_ARGUMENT);
+        CHECK(live_gs == 0 && live_fs == 0x1234);
+        messages[3] = ~a9n::word { 0 }; // RAX is not an address.
+        messages[23] = 0x0000'7fff'ffff'fffeULL;
+        CHECK(pcb.operation_write_register(owner, self));
+        CHECK(pcb.process_core.registers[0] == messages[3]);
+        CHECK(live_gs == messages[23] && live_fs == 0x1234);
+        messages[2] = 22;
+        messages[3] = 123;
+        messages[10] = 456;
+        const auto prior = pcb.process_core.registers;
+        messages[23] = 0;
+        constexpr a9n::word invalid_bases[] = {
+            0x0000'7fff'ffff'ffffULL, 0x0000'8000'0000'0000ULL, 0xffff'8000'0000'0000ULL
+        };
+        for (auto base : invalid_bases)
+        {
+            messages[24] = base;
+            auto rejected = pcb.operation_write_register(owner, self);
+            CHECK(!rejected && rejected.unwrap_error() == capability_error::INVALID_ARGUMENT);
+            CHECK(live_gs == 0x0000'7fff'ffff'fffeULL && live_fs == 0x1234);
+            for (a9n::word i = 0; i < a9n::hal::HARDWARE_CONTEXT_SIZE; ++i)
+            {
+                CHECK(pcb.process_core.registers[i] == prior[i]);
+            }
+        }
+        messages[24] = 0x5678;
+        change_tls_input = true;
+        CHECK(pcb.operation_write_register(owner, self));
+        CHECK(!change_tls_input);
+        CHECK(live_gs == 0 && live_fs == 0x5678);
+        cpu_local_variables[0].current_process = nullptr;
+        messages[23] = 0x9abc;
+        messages[24] = 0x5678;
+        CHECK(pcb.operation_write_register(owner, self));
+        CHECK(live_gs == 0 && pcb.process_core.registers[20] == 0x9abc);
+        owner.buffer = nullptr;
+        puts("PCB TLS: partial, invalid and stopped register writes PASS");
+    }
+    {
+        process_control_block pcb;
+        capability_slot self {};
         CHECK(!pcb.process_core.use_fpu);
         cpu_local_variables[0].current_process = &pcb.process_core;
         messages[2] = a9n::word { 1 } << 10; // CONFIGURE USE_FPU wire bit
@@ -619,6 +730,12 @@ namespace a9n::kernel
 {
     hal::hal_result call_on_cpu(a9n::word, hal::remote_operation operation, void *argument)
     {
+        if (change_tls_input)
+        {
+            // Simulate another writer changing shared MRs after validation.
+            messages[23] = messages[24] = ~a9n::word { 0 };
+            change_tls_input = false;
+        }
         return operation(argument);
     }
 }

@@ -7,6 +7,10 @@ mkdir "$test_dir/baseline"
 git -C "$a9n_dir" archive "${BASELINE_REF:-HEAD}" src | tar -xf - -C "$test_dir/baseline"
 llvm_bin=$(llvm-config --bindir)
 compiler=${CODEGEN_CXX:-$llvm_bin/clang++}
+ipc_scope='IPC object'
+if [ "${IPC_FASTPATH_ONLY:-0}" = 1 ]; then
+    ipc_scope='IPC fastpath functions'
+fi
 for architecture in x86_64 aarch64; do
     architecture_flags='-mcpu=cortex-a72 -mgeneral-regs-only -mno-outline-atomics'
     if [ "$architecture" = x86_64 ]; then
@@ -20,7 +24,13 @@ for architecture in x86_64 aarch64; do
         for optimization in O2 O3; do
             for component in capability/ipc_port capability/notification_port capability/capability_node kernelcall/kernel_call; do
                 section_flags=
+                methods=
                 if [ "$component" = capability/capability_node ]; then
+                    methods='retrieve_slot traverse_slot lookup_slot'
+                elif [ "$component" = capability/ipc_port ] && [ "${IPC_FASTPATH_ONLY:-0}" = 1 ]; then
+                    methods='execute operation_call operation_reply_receive transfer_message transfer_direct_message'
+                fi
+                if [ -n "$methods" ]; then
                     section_flags=-ffunction-sections
                 fi
                 for variant in baseline current; do
@@ -37,12 +47,12 @@ for architecture in x86_64 aarch64; do
                         -I "$source_dir/src/liba9n/include" \
                         -c "$source_dir/src/kernel/$component.cpp" -o "$test_dir/$variant.o"
                 done
-                if [ "$component" = capability/capability_node ]; then
-                    # REVOKE/REMOVE now propagate TRY_AGAIN. Compare lookup code and
-                    # relocations separately, without excluding them from the check.
-                    for method in retrieve_slot traverse_slot lookup_slot; do
+                if [ -n "$methods" ]; then
+                    # Match the named method itself, not one of its local lambdas.
+                    for method in $methods; do
                         symbol=$("$llvm_bin/llvm-nm" --defined-only --just-symbol-name "$test_dir/baseline.o" |
-                            awk -v method="$method" '/capability_node/ && index($0, method) { print }')
+                            awk -v cls="${component##*/}" -v method="$method" \
+                                'index($0, "_ZN3a9n6kernel" length(cls) cls length(method) method "E") == 1 { print }')
                         test -n "$symbol"
                         section=$("$llvm_bin/llvm-objdump" -t "$test_dir/baseline.o" |
                             awk -v symbol="$symbol" '$NF == symbol { print $(NF - 2) }')
@@ -50,12 +60,13 @@ for architecture in x86_64 aarch64; do
                         for variant in baseline current; do
                             "$llvm_bin/llvm-objcopy" --dump-section "$section=$test_dir/$variant.bin" \
                                 "$test_dir/$variant.o"
+                            test -s "$test_dir/$variant.bin"
                             "$llvm_bin/llvm-objdump" -r -j "$section" "$test_dir/$variant.o" |
                                 sed '/file format/d' > "$test_dir/$variant.relocations"
                         done
                         if ! cmp -s "$test_dir/baseline.bin" "$test_dir/current.bin" ||
                             ! cmp -s "$test_dir/baseline.relocations" "$test_dir/current.relocations"; then
-                            printf 'FAIL: Node lookup changed: %s SMP=%s %s %s\n' \
+                            printf 'FAIL: function changed: %s SMP=%s %s %s\n' \
                                 "$architecture" "$smp" "$optimization" "$method"
                             exit 1
                         fi
@@ -68,8 +79,8 @@ for architecture in x86_64 aarch64; do
                     exit 1
                 fi
             done
-            printf 'PASS: identical IPC/Notification/syscall objects and Node lookup code: %s SMP=%s %s\n' \
-                "$architecture" "$smp" "$optimization"
+            printf 'PASS: identical %s, Notification/syscall objects and Node lookup code: %s SMP=%s %s\n' \
+                "$ipc_scope" "$architecture" "$smp" "$optimization"
         done
     done
 done

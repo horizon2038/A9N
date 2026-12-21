@@ -48,8 +48,7 @@ interrupt_handler_common:
     ;  | +0x08 | error code |         |
     ;  | +0x00 | irq number | current |
     ;  +-------+------------+---------+
-    ; `swapgs` must be used only for user -> kernel and kernel -> user.
-    ; in other words, `swapgs` are not allowed for kernel -> kernel transitions.
+    ; Only user entries switch to the kernel GS here.
 
     ; the lower 2 bits of CS register represent the CPL (current privilege level).
     ; to check the source of the transition,
@@ -199,7 +198,7 @@ _restore_user_context:
     ; load hardware_context
     mov rsp, [gs:0x08]
     cmp qword [rsp + 0x08 * CTX_ENTER_FROM], ENTER_SYSCALL
-    je _restore_syscall_context
+    je _restore_syscall_context ; RSP already points to the register file
 
     ; NOTE: Currently, the *restoration* of gsbase and fsbase is implemented within `hal::switch_context`.
 

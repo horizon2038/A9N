@@ -16,10 +16,12 @@ for smp in 0 1; do
     if [ "$smp" = 1 ]; then smp_flag=-DA9N_CONFIG_ENABLE_SMP; fi
     "$compiler" -std=c++20 -O2 -DNDEBUG $smp_flag $sanitize_flags \
     -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections \
+    -I "$a9n_dir/test/host/tls-include" \
     -I "$a9n_dir/src/hal/x86_64/include" \
     -I "$a9n_dir/src/hal/include" -I "$a9n_dir/src/kernel/include" \
     -I "$a9n_dir/src/liba9n/include" \
     "$a9n_dir/test/host/pending-receive.cpp" \
+    "$a9n_dir/src/hal/x86_64/process/tls.cpp" \
     "$a9n_dir/src/kernel/capability/process_control_block.cpp" \
     "$a9n_dir/src/kernel/capability/ipc_port.cpp" \
     "$a9n_dir/src/kernel/capability/notification_port.cpp" \

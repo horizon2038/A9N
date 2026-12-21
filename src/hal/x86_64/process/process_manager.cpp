@@ -20,20 +20,16 @@
 
 #include <liba9n/libc/string.hpp>
 
-namespace a9n::hal::x86_64
-{
-    // wrgsbase
-}
-
 // interface implementation
 namespace a9n::hal
 {
-    hal_result switch_context([[maybe_unused]] a9n::kernel::process &preview_process, a9n::kernel::process &next_process)
+    namespace
     {
-        // tls switch
-        x86_64::write_fs_base(next_process.registers[x86_64::register_index::FS_BASE]);
-        x86_64::write_user_gs_base(next_process.registers[x86_64::register_index::GS_BASE]);
+        inline void exchange_tls(kernel::hardware_context &previous, const kernel::hardware_context &next);
+    }
 
+    hal_result switch_context(kernel::process &previous_process, kernel::process &next_process)
+    {
         // address space switch
         auto current_cr3 = x86_64::_read_cr3();
         auto next_pml4 = kernel::convert_slot_data_to_page_table(next_process.root_address_space.data);
@@ -41,6 +37,13 @@ namespace a9n::hal
         {
             a9n::kernel::utility::logger::error("no such root page table!");
             return hal_error::NO_SUCH_ADDRESS;
+        }
+
+        // Sharing a page table does not imply sharing TLS. A self-switch must
+        // leave user WRFSBASE/WRGSBASE values alone, even on the syscall path.
+        if (&previous_process != &next_process)
+        {
+            exchange_tls(previous_process.registers, next_process.registers);
         }
 
         // if address space is the same, TLB flush is no necessary
@@ -70,6 +73,24 @@ namespace a9n::hal
         }
 
         return {};
+    }
+
+    namespace
+    {
+        inline void exchange_tls(kernel::hardware_context &previous, const kernel::hardware_context &next)
+        {
+            using namespace x86_64::register_index;
+            // Interrupts are masked. No spill, memory access or CPU-local
+            // reference is allowed while GS holds the user base.
+            a9n::word old_gs;
+            previous[FS_BASE] = x86_64::read_fs_base();
+            x86_64::write_fs_base(next[FS_BASE]);
+            asm volatile("swapgs; rdgsbase %0; wrgsbase %1; swapgs"
+                         : "=&r"(old_gs)
+                         : "r"(next[GS_BASE])
+                         : "memory");
+            previous[GS_BASE] = old_gs;
+        }
     }
 
     hal_result restore_context(cpu_mode current_mode)

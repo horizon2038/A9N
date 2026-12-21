@@ -98,10 +98,7 @@ Kernelは各CPUの`fpu_owner`に，そのCPUへ最後にロードしたFloating-
 
 `READ_REGISTER`と`WRITE_REGISTER`は，Hardware ContextをWord配列として扱う．`register_count`の上限は`HARDWARE_CONTEXT_SIZE`である．配列の長さと各Indexの意味はアーキテクチャごとのABIが定める．
 
-#notice(
-  [CAUTION],
-  [対象Revisionの`READ_REGISTER`は，Hardware Contextの読出しと返却先MRへの書込みをIndex順に行う．実行中Processが自身のPCBを読む場合，返却先MRと後続の読出し対象が重なると，返却値は呼出し開始時点のSnapshotにならない．Process Managerは，停止中の別Processを読出し対象とする必要がある．自己PCBでSnapshotを維持できる範囲は，アーキテクチャごとのABIに従う必要がある．重なりが発生した後に元のContextを復元する共通Operationは存在しない．],
-)
+自身のPCBを`READ_REGISTER`で読む場合も，返信先MRと重なるRegisterは返信前のHardware Contextから返す．Kernel Callの引数設定前の値を復元する操作ではない．`register_count`が8以上の場合，`MR10`以降を格納するために呼出し元のIPC Bufferが必要である．
 
 `WRITE_REGISTER`は，各WordがUser ModeのPrivilege制約を満たすかを検証しない．不正なHardware Contextは，Context Restore時のFault，Privilege境界の破壊，Kernel Crashを起こし得る．ユーザ空間のProcess Managerは，アーキテクチャごとのABIで書換えを許されたFieldだけを変更する必要がある．
 

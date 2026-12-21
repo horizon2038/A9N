@@ -1,15 +1,16 @@
-#include "hal/x86_64/interrupt/interrupt.hpp"
-#include "kernel/process/process.hpp"
 #include <hal/x86_64/systemcall/syscall.hpp>
+#include <hal/interface/tls.hpp>
 
 #include <hal/x86_64/arch/arch_context.hpp>
 #include <hal/x86_64/arch/fsgsbase.hpp>
 #include <hal/x86_64/arch/msr.hpp>
 #include <hal/x86_64/arch/rflags.hpp>
 #include <hal/x86_64/arch/segment_configurator.hpp>
+#include <hal/x86_64/interrupt/interrupt.hpp>
 #include <hal/x86_64/process/idle.hpp>
 
 #include <kernel/kernelcall/kernel_call.hpp>
+#include <kernel/process/process.hpp>
 #include <kernel/types.hpp>
 #include <kernel/utility/logger.hpp>
 
@@ -51,88 +52,67 @@ namespace a9n::hal::x86_64
         return {};
     }
 
-    // return true if the current context is not SYSCALL, otherwise return false
-    extern "C" bool do_syscall(a9n::sword kernel_call_number)
+    namespace
     {
-        [[unlikely]] if (!kernel_call_handler)
-        {
-            a9n::kernel::utility::logger::error(
-                "Kernel call handler "
-                "is not registered"
-            );
+        void dispatch_invalid_call(a9n::sword number);
+        [[noreturn]] void missing_handler(const char *message);
+    }
 
-            for (;;)
-                ;
+    extern "C" void do_syscall(a9n::sword kernel_call_number)
+    {
+        if (!kernel_call_handler) [[unlikely]]
+        {
+            missing_handler("Kernel call handler is not registered");
         }
 
-        auto type = static_cast<a9n::kernel::kernel_call_type>(kernel_call_number);
+        const auto type = static_cast<kernel::kernel_call_type>(kernel_call_number);
         switch (type)
         {
-            using enum a9n::kernel::kernel_call_type;
+            using enum kernel::kernel_call_type;
 
-            [[likely]] case CAPABILITY_CALL :
-                [[fallthrough]];
+            case CAPABILITY_CALL :
             case YIELD :
-                [[fallthrough]];
             case DEBUG :
-                {
-                    auto current_clv = reinterpret_cast<kernel::cpu_local_variable *>(read_gs_base());
-                    auto *const previous_process = current_clv->current_process;
-
-                    kernel_call_handler(type);
-
-                    if (current_clv->is_idle)
-                    {
-                        idle_loop();
-                    }
-                    auto *const next_process = current_clv->current_process;
-                    if (next_process == previous_process) [[unlikely]]
-                    {
-                        write_fs_base(
-                            next_process->registers[x86_64::register_index::FS_BASE]
-                        );
-                        write_user_gs_base(
-                            next_process->registers[x86_64::register_index::GS_BASE]
-                        );
-                    }
-                    return next_process->registers[x86_64::register_index::ENTER_FROM]
-                        != x86_64::context_entry::SYSCALL;
-                }
+                kernel_call_handler(type);
+                break;
 
             [[unlikely]] default :
-                {
-                    [[unlikely]] if (!x86_64::fault_dispatcher)
-                    {
-                        a9n::kernel::utility::logger::error("Fault dispatcher is not registered");
+                dispatch_invalid_call(kernel_call_number);
+                break;
+        }
 
-                        for (;;)
-                            ;
-                    }
-
-                    auto current_clv = reinterpret_cast<kernel::cpu_local_variable *>(read_gs_base());
-                    // *syscall* handler is called with user context, so current_clv and
-                    // current_process must be valid; if not, it means that something went really
-                    // wrong (e.g., kernel stack overflow, GS base corruption, etc.) Therefore, no
-                    // check is performed in this case. The commented-out implementation shows items
-                    // for when a check is performed.
-                    auto fault_address
-                        = current_clv->current_process->registers[x86_64::register_index::RIP];
-
-                    x86_64::fault_dispatcher(
-                        a9n::kernel::fault_type::INVALID_KERNEL_CALL,
-                        kernel_call_number,
-                        0,
-                        fault_address
-                    );
-
-                    // NOTE: IRQ and `syscall` handle registers differently. Since `syscall`
-                    // destroys (or rather, utilizes) RCX/R11, applying `syscall` Exit to a process
-                    // blocked by an IRQ will corrupt RCX/R11. Therefore, they must be properly
-                    // distinguished.
-                    return (*current_clv->current_context)[x86_64::register_index::ENTER_FROM]
-                        != x86_64::context_entry::SYSCALL;
-                }
+        // A running process owns its live bases. Switching and explicit PCB
+        // updates have already installed the correct values under the lock.
+        const auto *local = reinterpret_cast<kernel::cpu_local_variable *>(read_gs_base());
+        if (local->is_idle) [[unlikely]]
+        {
+            idle_loop();
         }
     }
 
+    namespace
+    {
+        void dispatch_invalid_call(a9n::sword number)
+        {
+            if (!fault_dispatcher) [[unlikely]]
+            {
+                missing_handler("Fault dispatcher is not registered");
+            }
+
+            // Fault IPC can copy the register file before the first switch.
+            auto *local = reinterpret_cast<kernel::cpu_local_variable *>(read_gs_base());
+            auto &registers = local->current_process->registers;
+            save_live_tls(registers);
+            fault_dispatcher(kernel::fault_type::INVALID_KERNEL_CALL, number, 0, registers[register_index::RIP]);
+        }
+
+        void missing_handler(const char *message)
+        {
+            kernel::utility::logger::error(message);
+            for (;;)
+            {
+                asm volatile("cli; hlt");
+            }
+        }
+    }
 }

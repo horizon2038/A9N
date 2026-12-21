@@ -119,10 +119,7 @@ Floating-point Contextは528 byteである．Offset 0から511へ`q0..q31`を各
   [`WRITE_REGISTER`は`ELR_EL1`，`SPSR_EL1`，`SP_EL0`，`TPIDR_EL0`の値を検証しない．Process ManagerとFault Resolverは，Program CounterとStack PointerがUser Address範囲にあり，`SPSR_EL1`がEL0へ復帰する値であることを確認してからContextを書き戻す必要がある．],
 )
 
-#notice(
-  [CAUTION],
-  [実行中Processが自身のPCBへ`READ_REGISTER`を実行する場合，`register_count`は4未満にする必要がある．`register_count >= 4`では，Index 0の返却先`MR3`がHardware ContextのIndex 3（`x3`）を上書きしてからIndex 3を読むため，Index 3以降は呼出し開始時点のSnapshotにならない．35 WordのContextを確認するProcess Managerは，対象Processを停止して別Processから`READ_REGISTER`を実行する必要がある．],
-)
+自身のPCBの`READ_REGISTER`でも，`MR3..MR9`への返信で上書きされる`x3..x7`と`x9..x10`は，返信前の値を返す．
 
 == Exception and Fault ABI
 

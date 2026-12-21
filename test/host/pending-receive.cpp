@@ -6,6 +6,7 @@
 #include <kernel/process/cpu.hpp>
 #include <kernel/process/process_manager.hpp>
 #include <kernel/utility/logger.hpp>
+#include <hal/x86_64/arch/fsgsbase.hpp>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -79,8 +80,15 @@ namespace a9n::hal
     a9n::word core_count() { return 4; }
     liba9n::result<a9n::word, hal_error> current_core_number() { return a9n::word { 0 }; }
     hal_result init_hardware_context(cpu_mode, hardware_context &) { return {}; }
+    namespace x86_64
+    {
+        a9n::virtual_address read_fs_base() { abort(); }
+        a9n::virtual_address read_user_gs_base() { abort(); }
+        void write_fs_base(a9n::virtual_address) { abort(); }
+        void write_user_gs_base(a9n::virtual_address) { abort(); }
+    }
     hal_result init_floating_context(floating_context &) { return {}; }
-    bool is_valid_user_address(a9n::word) { return true; }
+    bool is_valid_user_address(a9n::virtual_address value) { return value < 0x0000'7fff'ffff'ffffULL; }
     hal_result configure_general_register(process &, register_type, a9n::word) { abort(); }
     void restart_syscall(process &target) { target.registers[15] -= 2; }
     liba9n::result<a9n::word, hal_error> get_message_register(const process &target, a9n::word index)
@@ -532,6 +540,21 @@ static void suspend_and_resume_fault_ipc()
     target.fault_reason = fault_type::INVALID_KERNEL_CALL;
     CHECK(endpoint.port.operation_fault_call(target, endpoint.slot));
     CHECK(endpoint.invoke(server, 2));
+    CHECK(server.core.destination_reply_target == &target);
+    // A rejected TLS value must not partially commit the fault reply.
+    const auto old_rax = target.registers[0];
+    server.buffer.messages[4] = 123;
+    server.buffer.messages[4 + 20] = 0x0000800000000000ULL;
+    auto invalid = endpoint.invoke(server, 4, true, 21);
+    CHECK(!invalid && invalid.unwrap_error() == capability_error::INVALID_ARGUMENT);
+    CHECK(target.registers[0] == old_rax && target.registers[15] == 0x4002);
+    CHECK(server.core.destination_reply_target == &target);
+    server.buffer.messages[4 + 20] = 0x1234;
+    server.buffer.messages[4 + 21] = 0xffff800000000000ULL;
+    const auto old_gs = target.registers[20];
+    auto upper_half = endpoint.invoke(server, 4, true, 22);
+    CHECK(!upper_half && upper_half.unwrap_error() == capability_error::INVALID_ARGUMENT);
+    CHECK(target.registers[0] == old_rax && target.registers[20] == old_gs);
     CHECK(server.core.destination_reply_target == &target);
     // A parked fault handler publishes a completed result and directly resumes.
     target.registers[0] = 42;

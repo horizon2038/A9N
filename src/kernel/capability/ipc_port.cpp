@@ -13,6 +13,7 @@
 
 #include <hal/arch/arch_types.hpp>
 #include <hal/interface/process_manager.hpp>
+#include <hal/interface/tls.hpp>
 
 namespace a9n::kernel
 {
@@ -659,6 +660,8 @@ namespace a9n::kernel
             return capability_error::INVALID_ARGUMENT;
         }
 
+        // Validate the complete prefix before committing any part of the reply.
+        hardware_context values;
         for (a9n::word i = 0; i < register_count; i++)
         {
             auto value = a9n::hal::get_message_register(owner, PAYLOAD_START + i);
@@ -668,7 +671,15 @@ namespace a9n::kernel
                     convert_hal_to_kernel_error(value.unwrap_error())
                 );
             }
-            client.registers[i] = value.unwrap();
+            if (hal::is_tls_address_register(i) && !hal::is_valid_user_address(value.unwrap())) [[unlikely]]
+            {
+                return capability_error::INVALID_ARGUMENT;
+            }
+            values[i] = value.unwrap();
+        }
+        for (a9n::word i = 0; i < register_count; i++)
+        {
+            client.registers[i] = values[i];
         }
 
         return {};

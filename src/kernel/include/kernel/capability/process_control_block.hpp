@@ -60,6 +60,12 @@ namespace a9n::kernel
             REGISTER,
         };
 
+        static constexpr auto INLINE_REGISTER_WORDS = hal::MESSAGE_REGISTER_COUNT - REGISTER;
+        static_assert(REGISTER <= hal::MESSAGE_REGISTER_COUNT);
+        static_assert(REGISTER + hal::HARDWARE_CONTEXT_SIZE <= MESSAGE_BUFFER_SIZE_MAX);
+        static_assert(INLINE_REGISTER_WORDS <= hal::FIRST_LIVE_TLS_REGISTER);
+        static_assert(hal::FIRST_LIVE_TLS_REGISTER <= hal::HARDWARE_CONTEXT_SIZE);
+
         enum operation_configure_index : a9n::word
         {
             CONFIGURE_RESERVED = OPERATION_TYPE,

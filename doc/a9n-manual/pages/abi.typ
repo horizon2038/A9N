@@ -76,12 +76,10 @@ PCBの`READ_REGISTER`と`WRITE_REGISTER`が扱うHardware Contextは23 Wordで�
   )
 ]
 
-PCBの`thread_local_base`は`GS_BASE`へ保存する．`WRITE_REGISTER`はUser Address，Segment Selector，RFLAGS，`ENTER_FROM`を検証しない．Process Managerは，Privilege Levelを変えないFieldだけを書き換える必要がある．
+PCBの`thread_local_base`は`GS_BASE`だけを変更する．Userが`WRFSBASE`，`WRGSBASE`で設定した値は，SyscallとProcess切替をまたいで保持される．
+`WRITE_REGISTER`と`INVALID_KERNEL_CALL`へのReplyで指定する`GS_BASE`，`FS_BASE`は，`CONFIGURE`と同様にUser Addressに限る．範囲外の値を指定すると，レジスタを更新せずに`INVALID_ARGUMENT`を返す．この検査はSegment Selector，RFLAGS，`ENTER_FROM`には適用されない．Process Managerは，Privilege Levelを変えないFieldだけを書き換える必要がある．
 
-#notice(
-  [CAUTION],
-  [実行中Processが自身のPCBへ`READ_REGISTER`を実行する場合，`register_count`は8未満にする必要がある．`register_count >= 8`では，Index 0の返却先`MR3`がHardware ContextのIndex 7（`R8`）を上書きしてからIndex 7を読むため，Index 7以降は呼出し開始時点のSnapshotにならない．23 WordのContextを確認するProcess Managerは，対象Processを停止して別Processから`READ_REGISTER`を実行する必要がある．],
-)
+自身のPCBの`READ_REGISTER`でも，`MR3..MR9`への返信で上書きされる`R8..R10`と`R12..R15`は，返信前の値を返す．`RCX`と`R11`には前述のSyscall ABIの制約がある．
 
 == Page Table
 

@@ -6,6 +6,7 @@
 #include <hal/interface/interrupt.hpp>
 #include <hal/interface/memory_manager.hpp>
 #include <hal/interface/process_manager.hpp>
+#include <hal/interface/tls.hpp>
 
 // platform services
 #include <hal/interface/arch_initializer.hpp>

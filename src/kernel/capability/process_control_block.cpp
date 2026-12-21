@@ -2,6 +2,7 @@
 
 #include <hal/interface/cpu.hpp>
 #include <hal/interface/interrupt.hpp>
+#include <hal/interface/tls.hpp>
 #include <kernel/capability/capability_component.hpp>
 #include <kernel/capability/frame_capability.hpp>
 #include <kernel/capability/notification_port.hpp>
@@ -12,6 +13,7 @@
 #include <kernel/process/process.hpp>
 #include <kernel/process/process_manager.hpp>
 #include <kernel/process/reclamation.hpp>
+#include <kernel/process/remote_call.hpp>
 
 #include <hal/interface/process_manager.hpp>
 #include <kernel/utility/logger.hpp>
@@ -20,6 +22,17 @@ namespace a9n::kernel
 {
     namespace
     {
+        enum class register_access
+        {
+            READ,
+            WRITE,
+        };
+
+        template<register_access Access, typename Operation>
+        capability_result access_registers(
+            const process &owner, process &target, a9n::word count, Operation operation
+        );
+
         inline bool is_running_on_assigned_core(const process &target)
         {
             return cpu_local_variables[target.core_affinity].current_process == &target
@@ -176,11 +189,22 @@ namespace a9n::kernel
                 return register_setting.invalid_address_error;
             }
 
-            auto configure_result = a9n::hal::configure_general_register(
-                process_core,
-                register_setting.register_type,
-                register_value
-            );
+            auto configure = [&]() -> capability_result
+            {
+                if (
+                    !hal::configure_general_register(process_core, register_setting.register_type, register_value)
+                )
+                {
+                    return capability_error::FATAL;
+                }
+                return {};
+            };
+            auto configure_result
+                = register_setting.flag == configuration_flag::THREAD_LOCAL_BASE ?
+                      access_registers<register_access::WRITE>(
+                          owner, process_core, hal::HARDWARE_CONTEXT_SIZE, configure
+                      ) :
+                      configure();
             if (!configure_result)
             {
                 return capability_error::FATAL;
@@ -245,7 +269,8 @@ namespace a9n::kernel
                 return capability_error::FATAL;
             }
 
-            auto configured = a9n::kernel::configure_floating_context(process_core, fpu_result.unwrap() != 0);
+            auto configured
+                = a9n::kernel::configure_floating_context(process_core, fpu_result.unwrap() != 0);
             if (!configured)
             {
                 return capability_error::FATAL;
@@ -487,7 +512,6 @@ namespace a9n::kernel
 
     capability_result
         process_control_block::operation_read_register(process &owner, capability_slot &self)
-
     {
         return a9n::hal::get_message_register(owner, REGISTER_COUNT)
             .transform_error(convert_hal_to_kernel_error)
@@ -500,21 +524,47 @@ namespace a9n::kernel
                         return capability_error::INVALID_ARGUMENT;
                     }
 
-                    // TODO: reserve status region
-                    for (auto i = 0; i < register_count; i++)
+                    if (register_count == 0)
                     {
-                        auto result = a9n::hal::configure_message_register(
-                            owner,
-                            i + REGISTER,
-                            process_core.registers[i]
-                        );
-                        if (!result)
-                        {
-                            return capability_error::FATAL;
-                        }
+                        return {};
                     }
-
-                    return {};
+                    return access_registers<register_access::READ>(
+                        owner,
+                        process_core,
+                        register_count,
+                        [&]() -> capability_result
+                        {
+                            // Drain the buffer-backed part first. On a self-read MR3 and
+                            // above alias later context words, so return inline MRs backwards.
+                            const auto  count  = register_count;
+                            const auto &source = process_core.registers;
+                            if (count > INLINE_REGISTER_WORDS)
+                            {
+                                auto *buffer = owner.buffer;
+                                if (!buffer)
+                                {
+                                    return capability_error::FATAL;
+                                }
+                                for (a9n::word i = INLINE_REGISTER_WORDS; i < count; ++i)
+                                {
+                                    buffer->set_message(REGISTER + i, source[i]);
+                                }
+                            }
+                            for (a9n::word n = INLINE_REGISTER_WORDS; n > 0; --n)
+                            {
+                                if (n > count)
+                                {
+                                    continue;
+                                }
+                                const auto i = n - 1;
+                                if (!hal::configure_message_register(owner, REGISTER + i, source[i]))
+                                {
+                                    return capability_error::FATAL;
+                                }
+                            }
+                            return {};
+                        }
+                    );
                 }
             );
     }
@@ -533,32 +583,102 @@ namespace a9n::kernel
                         return capability_error::INVALID_ARGUMENT;
                     }
 
-                    for (auto i = 0; i < register_count; i++)
+                    if (register_count == 0)
                     {
-                        auto result
-                            = a9n::hal::get_message_register(owner, i + REGISTER)
-                                  .transform_error(convert_hal_to_kernel_error)
-                                  .transform_error(convert_kernel_to_capability_error)
-                                  .and_then(
-                                      [&](a9n::word value) -> capability_result
-                                      {
-                                          process_core.registers[i] = value;
-
-                                          return {};
-                                      }
-                                  );
-
+                        return {};
+                    }
+                    const auto *buffer = owner.buffer;
+                    if (register_count > INLINE_REGISTER_WORDS && !buffer)
+                    {
+                        return capability_error::FATAL;
+                    }
+                    // Stage only the inline MRs and the validated suffix. The intervening
+                    // words can go straight from the IPC buffer to the destination.
+                    constexpr auto direct_words = hal::FIRST_LIVE_TLS_REGISTER - INLINE_REGISTER_WORDS;
+                    liba9n::std::array<a9n::word, hal::HARDWARE_CONTEXT_SIZE - direct_words> values;
+                    for (a9n::word i = 0; i < INLINE_REGISTER_WORDS && i < register_count; ++i)
+                    {
+                        auto result = hal::get_message_register(owner, REGISTER + i);
                         if (!result)
                         {
                             return capability_error::FATAL;
                         }
+                        values[i] = result.unwrap();
+                    }
+                    // Keep validated words private, even when another process can
+                    // change the IPC buffer while we wait for a remote CPU.
+                    for (a9n::word i = hal::FIRST_LIVE_TLS_REGISTER; i < register_count; ++i)
+                    {
+                        const auto value = buffer->get_message(REGISTER + i);
+                        if (hal::is_tls_address_register(i) && !hal::is_valid_user_address(value))
+                        {
+                            return capability_error::INVALID_ARGUMENT;
+                        }
+                        values[i - direct_words] = value;
                     }
 
-                    return {};
+                    return access_registers<register_access::WRITE>(
+                        owner,
+                        process_core,
+                        register_count,
+                        [&, buffer, register_count]() -> capability_result
+                        {
+                            for (a9n::word i = 0; i < INLINE_REGISTER_WORDS && i < register_count; ++i)
+                            {
+                                process_core.registers[i] = values[i];
+                            }
+                            for (a9n::word i = INLINE_REGISTER_WORDS;
+                                 i < hal::FIRST_LIVE_TLS_REGISTER && i < register_count;
+                                 ++i)
+                            {
+                                process_core.registers[i] = buffer->get_message(REGISTER + i);
+                            }
+                            for (a9n::word i = hal::FIRST_LIVE_TLS_REGISTER; i < register_count; ++i)
+                            {
+                                process_core.registers[i] = values[i - direct_words];
+                            }
+                            return {};
+                        }
+                    );
                 }
             );
+    }
 
-        return {};
+    namespace
+    {
+        // The giant lock pins the target. Run the update on its owning CPU, since
+        // IPI entry itself can refresh the PCB before the remote callback runs.
+        template<register_access Access, typename Operation>
+        capability_result access_registers(
+            const process &owner, process &target, a9n::word count, Operation operation
+        )
+        {
+            if (count <= hal::FIRST_LIVE_TLS_REGISTER || !is_running_on_assigned_core(target))
+            {
+                return operation();
+            }
+            auto access = [&]() -> hal::hal_result
+            {
+                hal::save_live_tls(target.registers);
+                if (!operation())
+                {
+                    return hal::hal_error::UNEXPECTED;
+                }
+                if constexpr (Access == register_access::WRITE)
+                {
+                    hal::restore_live_tls(target.registers);
+                }
+                return {};
+            };
+            auto remote = [](void *arg) { return (*static_cast<decltype(access) *>(arg))(); };
+            auto result = &owner == &target ? access() :
+                                               call_on_cpu(target.core_affinity, remote, &access);
+            if (!result)
+            {
+                return capability_error::FATAL;
+            }
+            return {};
+        }
     }
 
     capability_result process_control_block::operation_resume(process &owner, capability_slot &self)
@@ -726,7 +846,7 @@ namespace a9n::kernel
 
         a9n::hal::init_hardware_context(hal::cpu_mode::USER, process_core.registers);
         a9n::hal::init_floating_context(process_core.floating_registers);
-        process_core.use_fpu = false;
+        process_core.use_fpu     = false;
 
         auto &bound_notification = process_core.binded_notification_port;
         if (bound_notification.type == capability_type::NOTIFICATION_PORT

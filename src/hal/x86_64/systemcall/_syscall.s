@@ -99,18 +99,18 @@ _syscall_handler:
     and rsp, qword -0x10
     ; sub rsp, 8 ; for call (return address)
 
-    ; signature : bool do_syscall(kernel_call_type)
+    ; signature : void do_syscall(kernel_call_type)
     mov rdi, rax ; kernel call type is passed in rax, which is top-level and not saved to hardware_context.
     call do_syscall
 
-    ; do_syscall returns a bool: is_entered_by_syscall (in RAX).
-    ; If this is false, we must execute IRQ Exit and properly restore RCX/R11.
-    test al, al
-    jnz _restore_user_context ; unhappy-path
+    ; Select the exit from the next process's frame. An interrupt frame
+    ; holds real RCX/R11 and must return via IRET, never SYSRET.
+    mov rsp, [gs:0x08]
+    cmp qword [rsp + 0x08 * CTX_ENTER_FROM], ENTER_SYSCALL
+    jne _restore_user_context
 
 _restore_syscall_context:
-    ; load hardware_context
-    mov rsp, [gs:0x08]
+    ; Both entry paths have already loaded the context into RSP.
 
     ; these are restored from hardware_context
     pop rax

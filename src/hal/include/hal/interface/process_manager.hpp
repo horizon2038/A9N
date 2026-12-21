@@ -13,7 +13,7 @@ namespace a9n::hal
     {
         INSTRUCTION_POINTER,
         STACK_POINTER,
-        THREAD_LOCAL_BASE, // TODO: implement this
+        THREAD_LOCAL_BASE,
     };
 
     enum cpu_mode

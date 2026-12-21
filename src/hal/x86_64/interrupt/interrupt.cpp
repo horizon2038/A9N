@@ -8,6 +8,7 @@
 
 #include <hal/x86_64/arch/arch_context.hpp>
 #include <hal/x86_64/arch/cpu.hpp>
+#include <hal/x86_64/arch/fsgsbase.hpp>
 #include <hal/x86_64/interrupt/apic.hpp>
 #include <hal/x86_64/interrupt/interrupt_descriptor.hpp>
 #include <hal/x86_64/memory/paging.hpp>
@@ -62,13 +63,6 @@ namespace a9n::hal::x86_64
 
         asm volatile("mov %%cr4, %0" : "=r"(cr4) : :);
         return cr4;
-    }
-
-    uint64_t read_user_gs_base()
-    {
-        uint64_t user_gs_base {};
-        asm volatile("swapgs; rdgsbase %0; swapgs" : "=r"(user_gs_base)::);
-        return user_gs_base;
     }
 
     uint64_t read_kernel_gs_base()

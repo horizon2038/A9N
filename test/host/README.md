@@ -165,6 +165,7 @@ These tests do not replace booting the kernel on actual hardware.
 
 ```sh
 sh test/host/run-ipc-codegen.sh
+IPC_FASTPATH_ONLY=1 sh test/host/run-ipc-codegen.sh
 sh test/host/run-ipc-fastpath-benchmark.sh
 ```
 
@@ -176,6 +177,12 @@ Node REVOKE/REMOVE intentionally changed to propagate TRY_AGAIN; its three looku
 methods are checked separately for identical machine code and relocations.
 Temporary sources and objects are removed on exit. This checks code generation, not final-LTO
 placement, physical-machine cache effects or giant-lock contention.
+
+When intentionally changing fault replies, use `IPC_FASTPATH_ONLY=1` to compare
+the code and relocations of IPC execute, CALL, REPLY_RECEIVE, transfer_message
+and transfer_direct_message separately. The default still rejects any change
+to the whole IPC object. Neither variant measures the HAL or assembly entry
+and return paths; use the [x86_64 guest test](../guest/README.md) for those.
 
 The host benchmark exercises real IPC CALL/Reply-Receive code with substituted
 HAL and scheduling effects. Its timings are not hardware syscall latencies.

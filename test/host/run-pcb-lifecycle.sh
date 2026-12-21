@@ -14,9 +14,11 @@ for smp in 0 1; do
     "$compiler" -std=c++20 -O1 -g -DNDEBUG $smp_flag -fno-exceptions -fno-rtti \
         -fsanitize=address,undefined -fno-sanitize-recover=all \
         -ffunction-sections -fdata-sections \
+        -I "$a9n_dir/test/host/tls-include" \
         -I "$source_dir/src/hal/x86_64/include" -I "$source_dir/src/hal/include" \
         -I "$source_dir/src/kernel/include" -I "$source_dir/src/liba9n/include" \
         "$a9n_dir/test/host/pcb-lifecycle.cpp" \
+        "$source_dir/src/hal/x86_64/process/tls.cpp" \
         "$source_dir/src/kernel/capability/process_control_block.cpp" \
         "$source_dir/src/kernel/capability/capability_node.cpp" \
         "$source_dir/src/kernel/capability/capability_node_reclamation.cpp" \
