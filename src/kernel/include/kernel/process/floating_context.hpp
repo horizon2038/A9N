@@ -21,10 +21,9 @@ namespace a9n::kernel
 
         inline hal::hal_result apply_floating_configuration(void *argument);
         inline hal::hal_result release_current_floating_owner(void *argument);
-        inline hal::hal_result switch_floating_owner(
-            process &previous, process &next, cpu_local_variable &local
+        inline hal::hal_result activate_floating_owner(
+            process *owner, process &target, cpu_local_variable &local
         );
-        inline hal::hal_result activate_floating_owner(process &target, cpu_local_variable &local);
     }
 
     // Called on this CPU under giant_lock. The owner remains valid and belongs
@@ -44,16 +43,22 @@ namespace a9n::kernel
             return hal::configure_floating_context(next, false);
         }
 
-        if (local.fpu_owner == &next)
+        // Changing access does not transfer ownership. Keep the owner across the HAL call.
+        auto *const owner = local.fpu_owner;
+        if (!previous_uses_fpu)
         {
-            if (previous_uses_fpu)
+            auto enabled = hal::configure_floating_context(next, true);
+            if (!enabled)
             {
-                return {};
+                return enabled;
             }
-            return hal::configure_floating_context(next, true);
         }
-
-        return detail::switch_floating_owner(previous, next, local);
+        auto activated = detail::activate_floating_owner(owner, next, local);
+        if (!activated && !previous_uses_fpu)
+        {
+            hal::configure_floating_context(previous, false);
+        }
+        return activated;
     }
 
     // Caller serializes configuration and scheduling with giant_lock.
@@ -109,7 +114,7 @@ namespace a9n::kernel
             }
             if (configuration.use_fpu)
             {
-                updated = activate_floating_owner(target, local);
+                updated = activate_floating_owner(local.fpu_owner, target, local);
                 if (!updated)
                 {
                     hal::configure_floating_context(target, false);
@@ -152,30 +157,10 @@ namespace a9n::kernel
             return {};
         }
 
-        inline hal::hal_result switch_floating_owner(
-            process &previous, process &next, cpu_local_variable &local
+        inline hal::hal_result activate_floating_owner(
+            process *owner, process &target, cpu_local_variable &local
         )
         {
-            const bool previous_uses_fpu = previous.use_fpu;
-            if (!previous_uses_fpu)
-            {
-                auto enabled = hal::configure_floating_context(next, true);
-                if (!enabled)
-                {
-                    return enabled;
-                }
-            }
-            auto activated = activate_floating_owner(next, local);
-            if (!activated && !previous_uses_fpu)
-            {
-                hal::configure_floating_context(previous, false);
-            }
-            return activated;
-        }
-
-        inline hal::hal_result activate_floating_owner(process &target, cpu_local_variable &local)
-        {
-            auto *owner = local.fpu_owner;
             if (owner == &target)
             {
                 return {};

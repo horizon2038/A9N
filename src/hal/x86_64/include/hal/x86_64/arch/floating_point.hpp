@@ -6,8 +6,6 @@
 
 namespace a9n::hal::x86_64
 {
-    inline uint64_t x_save_mask = 0;
-
     inline namespace x_cr0_flag
     {
         inline constexpr uint64_t X87      = 1 << 0;
@@ -22,6 +20,9 @@ namespace a9n::hal::x86_64
         inline constexpr uint64_t PKRU     = 1 << 9;
     };
 
+    // Use the same set of state components for XCR0 and every save/restore.
+    inline constexpr uint64_t X_SAVE_MASK = x_cr0_flag::X87 | x_cr0_flag::SSE | x_cr0_flag::AVX;
+
     alignas(64) inline a9n::kernel::floating_context initial_floating_context {};
 
     inline void     configure_floating_access(bool use_fpu);
@@ -29,7 +30,6 @@ namespace a9n::hal::x86_64
     inline void     reset_floating_unit(void);
     inline void     x_save_opt(a9n::kernel::floating_context *context, uint64_t mask);
     inline void     x_restore(a9n::kernel::floating_context *context, uint64_t mask);
-    inline uint64_t x_get_cr0(void);
     inline uint64_t x_get_bitmap(uint32_t index);
     inline void     x_set_bitmap(uint32_t index, uint64_t value);
 
@@ -41,16 +41,7 @@ namespace a9n::hal::x86_64
             (_read_cr0() & ~(cr0_flag::EMULATION | cr0_flag::TASK_SWITCHED))
             | cr0_flag::MONITOR_COPROCESSOR | cr0_flag::NUMERIC_ERROR
         );
-        uint64_t mask
-            // = x_get_cr0()     // :)
-            = x_cr0_flag::X87 // always must be set
-            | x_cr0_flag::SSE // mxcsr and xmm
-            | x_cr0_flag::AVX // ymm
-            ;
-
-        x_set_bitmap(0, mask);
-
-        x_save_mask = x_get_cr0();
+        x_set_bitmap(0, X_SAVE_MASK);
 
         init_floating_context_template();
         configure_floating_access(false);
@@ -66,14 +57,13 @@ namespace a9n::hal::x86_64
         a9n::kernel::floating_context &next
     )
     {
-        const auto mask = x_save_mask;
-        x_save_opt(&previous, mask);
-        x_restore(&next, mask);
+        x_save_opt(&previous, X_SAVE_MASK);
+        x_restore(&next, X_SAVE_MASK);
     }
 
     inline void restore_floating_context(a9n::kernel::floating_context &context)
     {
-        x_restore(&context, x_save_mask);
+        x_restore(&context, X_SAVE_MASK);
     }
 
     inline void configure_floating_access(bool use_fpu)
@@ -96,9 +86,8 @@ namespace a9n::hal::x86_64
     // Native state-operation helpers.
     inline void init_floating_context_template(void)
     {
-        // XCR0 / x_save_mask configured first
         reset_floating_unit();
-        x_save_opt(&initial_floating_context, x_save_mask);
+        x_save_opt(&initial_floating_context, X_SAVE_MASK);
     }
 
     inline void reset_floating_unit(void)
@@ -146,11 +135,6 @@ namespace a9n::hal::x86_64
               "d"((mask >> 32) & 0xFFFF'FFFF) // upper 32-bit
             : "memory"
         );
-    }
-
-    inline uint64_t x_get_cr0(void)
-    {
-        return x_get_bitmap(0);
     }
 
     inline uint64_t x_get_in_use(void)
